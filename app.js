@@ -3,8 +3,8 @@ const modal = document.querySelector("#modal");
 const storeKey = "rep-atlas-workout-data-v1";
 const weekDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const muscles = ["chest", "shoulders", "biceps", "triceps", "forearms", "abs", "obliques", "serratus", "traps", "upperBack", "lats", "lowerBack", "glutes", "quads", "adductors", "hamstrings", "calves"];
-const gearOptions = ["bodyweight", "dumbbells", "barbell", "cable", "machine", "band", "kettlebell", "pullupBar", "cardio"];
-const gearNames = {bodyweight:"Bodyweight",dumbbells:"Dumbbells",barbell:"Barbell",cable:"Cable",machine:"Machine",band:"Band",kettlebell:"Kettlebell",pullupBar:"Pull-up bar",cardio:"Cardio machine"};
+const gearOptions = ["bodyweight", "dumbbells", "barbell", "cable", "machine", "band", "kettlebell", "pullupBar", "cardio", "other"];
+const gearNames = {bodyweight:"Bodyweight",dumbbells:"Dumbbells",barbell:"Barbell",cable:"Cable",machine:"Machine",band:"Band",kettlebell:"Kettlebell",pullupBar:"Pull-up bar",cardio:"Cardio machine",other:"Specialty equipment"};
 const muscleNames = {lowerBack:"Lower back",upperBack:"Upper back"};
 const patternNames = {push:"Push",pull:"Pull",squat:"Squat",hinge:"Hinge",core:"Core",conditioning:"Cardio"};
 const specificEquipmentById = {
@@ -88,6 +88,7 @@ let workoutContext = null;
 let workoutWeightUnit = "lb";
 let progressExerciseId = "";
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+const exerciseSearchTextCache = new WeakMap();
 
 const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
 const label = value => muscleNames[value] || gearNames[value] || patternNames[value] || String(value).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
@@ -110,6 +111,7 @@ function equipmentNeeded(exercise) {
   if (exercise.gear === "band") return /pull-apart/.test(name) ? "Light resistance band held in both hands" : "Resistance band; use a secure anchor for pulling or pressing variations";
   if (exercise.gear === "kettlebell") return /farmer-carry/.test(name) ? "One or two kettlebells, with two for a farmer carry" : "One kettlebell sized so you can control every repetition";
   if (exercise.gear === "pullupBar") return "Securely mounted pull-up bar; use a step only to reach the start position";
+  if (exercise.gear === "other") return `Specialty equipment for ${exercise.name}`;
   if (/swim/.test(name)) return "Swimming pool, swimsuit, and goggles if desired";
   if (/jump-rope/.test(name)) return "Jump rope and clear, level floor space";
   if (/step-up|bulgarian|bench-dip/.test(name)) return "Stable bench, step, or box that will not slide";
@@ -301,9 +303,13 @@ function withExerciseDetails(exercise) {
 }
 
 function exerciseSearchText(exercise) {
-  const detailed = withExerciseDetails(exercise);
-  const cardioText=detailed.cardioPlan?Object.values(detailed.cardioPlan).join(" "):"";
-  return [exercise.name,label(exercise.gear),label(exercise.pattern),...(exercise.muscles || []).map(label),detailed.specificEquipment,detailed.description,...detailed.instructions,cardioText].join(" ");
+  if (exerciseSearchTextCache.has(exercise)) return exerciseSearchTextCache.get(exercise);
+  const text=normalizeSearchText([
+    exercise.name,label(exercise.gear),label(exercise.pattern),...(exercise.muscles || []).map(label),
+    exercise.specificEquipment,exercise.description,exercise.sourceBodyPart,exercise.sourceTarget,exercise.sourceEquipment
+  ].join(" "));
+  exerciseSearchTextCache.set(exercise,text);
+  return text;
 }
 
 function normalizeSearchText(value) {
@@ -337,7 +343,7 @@ function tokenSimilarity(query,candidate) {
 function exerciseSearchScore(exercise,query) {
   const normalized=normalizeSearchText(query);
   if(!normalized)return 1;
-  const text=normalizeSearchText(exerciseSearchText(exercise));
+  const text=exerciseSearchText(exercise);
   if(text.includes(normalized))return 1.2;
   const compactText=text.replace(/\s/g,"");
   if(compactText.includes(normalized.replace(/\s/g,"")))return 1.12;
@@ -361,7 +367,7 @@ function searchIsApproximate(query,found) {
   const terms=normalizeSearchText(query).split(" ").filter(term=>term.length>1);
   if(!terms.length||!found.length)return false;
   return !found.some(exercise=>{
-    const fields=normalizeSearchText(exerciseSearchText(exercise));
+    const fields=exerciseSearchText(exercise);
     const compact=fields.replace(/\s/g,"");
     if(compact.includes(terms.join("")))return true;
     const tokens=new Set(fields.split(" "));
@@ -545,16 +551,17 @@ function normalizePlans() {
 }
 
 async function start() {
-  const response = await fetch("./catalog.json");
-  const catalog = await response.json();
+  const [catalogResponse, exerciseLibraryResponse] = await Promise.all([fetch("./catalog.json"), fetch("./exercise-library.json")]);
+  const [catalog, exerciseLibrary] = await Promise.all([catalogResponse.json(), exerciseLibraryResponse.json()]);
+  const builtInLibrary = [...catalog, ...exerciseLibrary];
   try { data = JSON.parse(localStorage.getItem(storeKey)); } catch { data = null; }
   if (!data || !Array.isArray(data.library)) {
-    data = {library: catalog, plans: [], goals: [], history: [], availability: [], unavailableDates: [], theme: "light", weightUnit: "lb"};
+    data = {library: builtInLibrary, plans: [], goals: [], history: [], availability: [], unavailableDates: [], theme: "light", weightUnit: "lb"};
   }
   const savedLibrary=data.library;
   const savedById=new Map(savedLibrary.map(exercise=>[exercise.id,exercise]));
-  const catalogIds=new Set(catalog.map(exercise=>exercise.id));
-  data.library=[...catalog.map(exercise=>withExerciseDetails({...exercise,...(savedById.get(exercise.id)||{})})),...savedLibrary.filter(exercise=>!catalogIds.has(exercise.id)).map(withExerciseDetails)];
+  const catalogIds=new Set(builtInLibrary.map(exercise=>exercise.id));
+  data.library=[...builtInLibrary.map(exercise=>withExerciseDetails({...exercise,...(savedById.get(exercise.id)||{})})),...savedLibrary.filter(exercise=>!catalogIds.has(exercise.id)).map(withExerciseDetails)];
   data.plans ||= [];
   data.goals ||= [];
   data.history ||= [];
@@ -959,16 +966,18 @@ function exerciseSearchRow(exercise) {
 }
 
 function closestSearchMessage(query,found) {
-  return searchIsApproximate(query,found) ? `Showing closest matches for “${escapeHTML(query)}”` : "";
+  return searchIsApproximate(query,found) ? `Showing closest matches for “${query}”` : "";
 }
 
 function renderLibrary() {
   const found=searchExercises(librarySearch);
+  const visible=found.slice(0,80);
+  const resultHint=closestSearchMessage(librarySearch,found) || (found.length>visible.length?`Showing the first ${visible.length} of ${found.length} matches. Add another word to narrow your search.`:"");
   app.innerHTML = `${heading("Exercise library", `${data.library.length} exercises. Search names, equipment, movements, or muscles. Misspellings and missing hyphens are okay.`)}
     <input class="searchbox" id="library-search" type="search" placeholder="Search exercises" value="${escapeHTML(librarySearch)}">
     <div class="row" style="margin:12px 0"><span class="subtle" id="library-result-count">${found.length} results</span><button class="button small primary" data-action="new-exercise">＋ Add exercise</button></div>
-    <p class="search-hint" id="library-search-hint">${closestSearchMessage(librarySearch,found)}</p>
-    <section class="card" id="exercise-results">${found.length ? found.map(exerciseSearchRow).join("") : `<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`}</section>`;
+    <p class="search-hint" id="library-search-hint">${escapeHTML(resultHint)}</p>
+    <section class="card" id="exercise-results">${found.length ? visible.map(exerciseSearchRow).join("") : `<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`}</section>`;
 }
 
 function drawLibraryResults() {
@@ -976,9 +985,10 @@ function drawLibraryResults() {
   const target=document.querySelector("#exercise-results");
   const count=document.querySelector("#library-result-count");
   const hint=document.querySelector("#library-search-hint");
+  const visible=found.slice(0,80);
   if(count)count.textContent=`${found.length} ${found.length===1?"result":"results"}`;
-  if(hint)hint.innerHTML=closestSearchMessage(librarySearch,found);
-  if(target)target.innerHTML=found.length?found.map(exerciseSearchRow).join(""):`<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`;
+  if(hint)hint.textContent=closestSearchMessage(librarySearch,found)||(found.length>visible.length?`Showing the first ${visible.length} of ${found.length} matches. Add another word to narrow your search.`:"");
+  if(target)target.innerHTML=found.length?visible.map(exerciseSearchRow).join(""):`<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`;
 }
 
 function openExerciseProfile(exercise,context=null) {
@@ -1238,7 +1248,7 @@ function openExercisePicker(dayId, swapId = null, query = "") {
 }
 function pickerResults(query,dayId,swapId) {
   const found=searchExercises(query).slice(0,70);
-  return `<div class="picker-result-count">${found.length} ${found.length===1?"result":"results"}</div><p class="search-hint">${closestSearchMessage(query,found)}</p>${found.map(exerciseSearchRow).join("") || `<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`}`;
+  return `<div class="picker-result-count">${found.length} ${found.length===1?"result":"results"}</div><p class="search-hint">${escapeHTML(closestSearchMessage(query,found))}</p>${found.map(exerciseSearchRow).join("") || `<div class="empty">No close matches. Try fewer words or a muscle or equipment name.</div>`}`;
 }
 
 function chooseExerciseForPlan(exercise,dayId,swapId) {

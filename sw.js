@@ -1,7 +1,7 @@
-const CACHE = "rep-atlas-v32";
+const CACHE = "rep-atlas-v33";
 const FILES = [
-  "./", "./index.html", "./app.css?v=32", "./app.js?v=32", "./push.js/push.js",
-  "./catalog.json", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-192.png", "./icon-512.png",
+  "./", "./index.html", "./app.css?v=33", "./app.js?v=33", "./push.js/push.js",
+  "./catalog.json", "./exercise-library.json", "./manifest.webmanifest", "./icon.svg", "./icon-180.png", "./icon-192.png", "./icon-512.png",
   "./muscle-map-reference.png", "./muscle-map-neutral.png",
   "./muscle-mask-abs-left.png", "./muscle-mask-abs-right.png",
   "./muscle-mask-adductors-left.png", "./muscle-mask-adductors-right.png",
