@@ -20,6 +20,10 @@ GitHub Free Pages hosting requires a public repository. The source and website a
 - Switch light and dark appearance with a slider.
 - Use the site offline after it has been opened once and cached.
 
+## Checks
+
+Run `node --test` from the repository root to run the dependency-free profile and goal tests.
+
 ## Optional push reminders
 
 GitHub Pages serves static files and cannot send push notifications by itself. Rep Atlas can use a free Cloudflare Worker and D1 database to send one reminder on a scheduled workout day. It runs without an always-on computer.
