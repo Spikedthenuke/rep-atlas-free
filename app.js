@@ -73,12 +73,7 @@ const specificEquipmentById = {
   "treadmill-incline":"Treadmill with adjustable incline",
   "rower-easy":"Indoor rowing ergometer"
 };
-const splitTemplates = {
-  "Full body": i => ["Full body", ["squat", "push", "pull", "hinge", "core"]],
-  "Upper / lower": i => i % 2 === 0 ? ["Upper body", ["push", "pull", "push", "pull", "core"]] : ["Lower body", ["squat", "hinge", "squat", "hinge", "core"]],
-  "Push / pull / legs": i => [["Push", ["push", "push", "push", "core"]], ["Pull", ["pull", "pull", "pull", "core"]], ["Legs", ["squat", "hinge", "squat", "hinge", "core"]]][i % 3],
-  "Cardio": () => ["Cardio", ["conditioning"]]
-};
+const planVariationNames = ["Balanced", "Compound focus", "Target muscle focus", "Extra variety"];
 let data;
 let tab = "plans";
 let openPlanId = null;
@@ -692,66 +687,284 @@ function updateAvailabilityEditor(form) {
 }
 
 function targetFor(text) {
-  const value = text.toLowerCase();
-  if (/strength|strong|powerlift/.test(value)) return "Get stronger";
-  if (/cardio|endurance|stamina|conditioning|5k|run|bike|swim|fat loss|lose weight/.test(value)) return "Improve endurance";
-  if (/muscle|hypertrophy|bulk|chest|back|shoulder|arm|leg|glute|quad|bicep|tricep/.test(value)) return "Build muscle";
+  const value = normalizeSearchText(text);
+  if (/strength|strong|powerlift|heavier lifts|increase my lifts|1rm|power/.test(value)) return "Get stronger";
+  if (/muscle|hypertrophy|bulk|build size|gain size|size and strength/.test(value)) return "Build muscle";
+  if (goalRequestsCardio(value) || /fat loss|lose weight|weight loss/.test(value)) return "Improve endurance";
   return "General fitness";
 }
 
-function focusFor(text) {
-  const value = text.toLowerCase();
-  const aliases = {
-    chest:["chest","pec"], shoulders:["shoulder","delt"], biceps:["bicep","arm"],
-    triceps:["tricep","arm"], forearms:["forearm"], abs:["abs","core"],
-    obliques:["oblique","core"], serratus:["serratus","rib"], traps:["trap","back"],
-    upperBack:["upper back","back","trap"], lats:["lat","back"], lowerBack:["lumbar","lower back","back"],
-    glutes:["glute","leg"], quads:["quad","leg"], adductors:["adductor","inner thigh","leg"],
-    hamstrings:["hamstring","leg"], calves:["calf","calves","leg"]
-  };
-  return muscles.filter(muscle => (aliases[muscle] || [label(muscle).toLowerCase()]).some(word => value.includes(word)));
+function goalRequestsCardio(text) {
+  const value = normalizeSearchText(text);
+  return /cardio|endurance|stamina|conditioning|aerobic|gas tank|work capacity|interval|5k|running|\brun\b|cycling|\bbike\b|swimming|\bswim\b|job test|physical test|firefighter|military|police|tactical|ruck/.test(value);
 }
 
-function cardioPreferenceScore(exercise,difficulty) {
+function focusFor(text) {
+  const value = ` ${normalizeSearchText(text)} `;
+  const has = (...phrases) => phrases.some(phrase => value.includes(` ${normalizeSearchText(phrase)} `));
+  const selected = new Set();
+  const include = (...items) => items.forEach(item => selected.add(item));
+  if (has("chest", "pec", "pecs", "pectorals")) include("chest");
+  if (has("shoulder", "shoulders", "delt", "delts")) include("shoulders");
+  if (has("bicep", "biceps")) include("biceps");
+  if (has("tricep", "triceps")) include("triceps");
+  if (has("forearm", "forearms")) include("forearms");
+  if (has("abs", "abdominal", "abdominals", "core")) include("abs");
+  if (has("oblique", "obliques")) include("obliques");
+  if (has("serratus")) include("serratus");
+  if (has("trap", "traps", "trapezius")) include("traps");
+  if (has("upper back", "rhomboid", "rhomboids")) include("upperBack");
+  if (has("lat", "lats", "latissimus")) include("lats");
+  if (has("lower back", "lumbar", "erectors")) include("lowerBack");
+  if (has("glute", "glutes", "butt")) include("glutes");
+  if (has("quad", "quads", "quadriceps")) include("quads");
+  if (has("adductor", "adductors", "inner thigh")) include("adductors");
+  if (has("hamstring", "hamstrings")) include("hamstrings");
+  if (has("calf", "calves")) include("calves");
+  if (has("arm", "arms", "arm day", "arm workout")) include("biceps", "triceps", "forearms");
+  if (has("leg", "legs", "leg day", "lower body", "lower-body")) include("glutes", "quads", "adductors", "hamstrings", "calves");
+  if (has("upper body", "upper-body")) include("chest", "shoulders", "biceps", "triceps", "forearms", "upperBack", "lats");
+  if (has("back")) include("upperBack", "lats", "lowerBack", "traps");
+  if (has("deadlift", "romanian deadlift", "posterior chain", "hamstring dominant", "hip hinge")) include("glutes", "hamstrings", "lowerBack");
+  if (has("squat", "running", "run training", "run conditioning", "lunge")) include("quads", "glutes", "calves");
+  if (has("bench", "bench press", "push up", "pushup")) include("chest", "triceps", "shoulders");
+  if (has("pull up", "pullup", "row workout")) include("lats", "upperBack", "biceps");
+  return muscles.filter(muscle => selected.has(muscle));
+}
+
+function cardioPreferenceScore(exercise,difficulty,style="") {
   const id=String(exercise.id||"").toLowerCase(),name=String(exercise.name||"").toLowerCase();
   if(exercise.pattern!=="conditioning")return 0;
   const interval=/(interval|tempo|hill|hiit|power|sprint|threshold)/.test(id+" "+name);
   const gentle=/(easy|recovery|walk|steady|long-run|hiking)/.test(id+" "+name);
-  if(difficulty==="hard")return (interval?8:0)-(gentle?8:0);
-  if(difficulty==="very-hard")return (interval?10:0)-(gentle?10:0);
-  if(difficulty==="easy")return (gentle?8:0)-(interval?8:0);
-  return gentle?2:0;
+  const power=/(skierg|row|erg|air bike|assault bike|sprint|power)/.test(id+" "+name);
+  let score=0;
+  if(style==="intervals")score+=(interval?8:0)-(gentle?4:0);
+  if(style==="steady")score+=(gentle?7:0)-(interval?3:0);
+  if(style==="power")score+=(power?8:0)+(interval?3:0)-(gentle?5:0);
+  if(difficulty==="hard")score+=(interval?4:0)-(gentle?4:0);
+  if(difficulty==="very-hard")score+=(interval?6:0)-(gentle?7:0);
+  if(difficulty==="easy")score+=(gentle?8:0)-(interval?8:0);
+  if(difficulty==="moderate"&&!style)score+=gentle?2:0;
+  return score;
 }
 
-function makePlan({goal, target, split, count, variation, gear, focus, weekdays = defaultWeeklyDays(count), scheduledDates = [], includeCardio = false, startIndex = 0, cardioDifficulty = "moderate"}) {
-  const days = [];
-  const use = {};
-  const wantsCardio = split === "Cardio" || includeCardio || target === "Improve endurance";
-  const available = data.library.filter(exercise => gear.includes(exercise.gear) || (wantsCardio && ["bodyweight", "cardio"].includes(exercise.gear)));
-  for (let index = 0; index < count; index++) {
-    const [name, base] = splitTemplates[split](index + startIndex);
-    const patterns = split === "Cardio" ? base : wantsCardio ? [...base, "conditioning"] : base;
-    const used = new Set();
-    const items = [];
-    patterns.forEach((pattern, slot) => {
-      const pool = available.filter(exercise => exercise.pattern === pattern && !used.has(exercise.id));
-      if (!pool.length) return;
-      pool.sort((a, b) => {
-        const aScore = a.muscles.filter(muscle => focus.includes(muscle)).length * 3 + cardioPreferenceScore(a,cardioDifficulty) - (use[a.id] || 0);
-        const bScore = b.muscles.filter(muscle => focus.includes(muscle)).length * 3 + cardioPreferenceScore(b,cardioDifficulty) - (use[b.id] || 0);
-        return bScore - aScore || a.name.localeCompare(b.name);
-      });
-      const picked = pool[(variation * 5 + index * 3 + slot) % pool.length];
-      used.add(picked.id);
-      use[picked.id] = (use[picked.id] || 0) + 1;
-      const timed = pattern === "conditioning" || /plank|hold|wall sit/i.test(picked.name);
-      const minutes = pattern === "conditioning" ? cardioDurationFor(picked,cardioDifficulty) : 0;
-      const reps = pattern === "conditioning" ? minutes : timed ? 30 : target === "Get stronger" ? 5 : target === "Build muscle" ? 10 : 10;
-      items.push({id: uid(), exercise: picked, sets: pattern === "conditioning" ? 1 : timed ? 3 : target === "Improve endurance" ? 2 : target === "General fitness" ? 2 : 3, reps});
-    });
-    days.push({id: uid(), name: `Day ${index + 1} · ${name}`, weekday: weekdays[index] || defaultWeeklyDays(count)[index], scheduledDate: scheduledDates[index] || null, items});
+function planSlot(pattern,role,focus=[],style="") {
+  return {pattern,role,focus,style};
+}
+
+function sessionBlueprint(split,index,cardioDifficulty,count) {
+  const fullBody=[
+    {name:"Full body A · squat emphasis",slots:[planSlot("squat","main",["quads","glutes"]),planSlot("push","main",["chest"]),planSlot("pull","main",["lats","upperBack"]),planSlot("hinge","accessory",["hamstrings","glutes"]),planSlot("core","accessory",["abs"])]},
+    {name:"Full body B · hinge emphasis",slots:[planSlot("hinge","main",["glutes","hamstrings"]),planSlot("pull","main",["lats"]),planSlot("squat","accessory",["glutes","adductors"]),planSlot("push","accessory",["shoulders","triceps"]),planSlot("core","accessory",["obliques"])]},
+    {name:"Full body C · upper balance",slots:[planSlot("push","main",["shoulders","chest"]),planSlot("pull","main",["upperBack","traps"]),planSlot("squat","accessory",["quads"]),planSlot("hinge","accessory",["hamstrings","lowerBack"]),planSlot("core","accessory",["abs","obliques"])]}
+  ];
+  const upper=[
+    {name:"Upper A · chest and rows",slots:[planSlot("push","main",["chest"]),planSlot("pull","main",["upperBack"]),planSlot("push","accessory",["shoulders"]),planSlot("pull","accessory",["biceps","lats"]),planSlot("core","accessory",["abs"])]},
+    {name:"Upper B · shoulders and lats",slots:[planSlot("pull","main",["lats"]),planSlot("push","main",["shoulders"]),planSlot("pull","accessory",["traps","upperBack"]),planSlot("push","accessory",["triceps","chest"]),planSlot("core","accessory",["obliques"])]}
+  ];
+  const lower=[
+    {name:"Lower A · quads and hamstrings",slots:[planSlot("squat","main",["quads"]),planSlot("hinge","main",["hamstrings"]),planSlot("squat","accessory",["glutes","adductors"]),planSlot("hinge","accessory",["glutes"]),planSlot("core","accessory",["abs"])]},
+    {name:"Lower B · glutes and single-leg work",slots:[planSlot("hinge","main",["glutes"]),planSlot("squat","main",["glutes","quads"]),planSlot("hinge","accessory",["hamstrings","lowerBack"]),planSlot("squat","accessory",["calves","adductors"]),planSlot("core","accessory",["obliques"])]}
+  ];
+  const push=[
+    {name:"Push A · chest focus",slots:[planSlot("push","main",["chest"]),planSlot("push","main",["shoulders"]),planSlot("push","accessory",["triceps"]),planSlot("push","accessory",["chest"]),planSlot("core","accessory",["abs"])]},
+    {name:"Push B · shoulders and triceps",slots:[planSlot("push","main",["shoulders"]),planSlot("push","main",["chest"]),planSlot("push","accessory",["triceps"]),planSlot("push","accessory",["shoulders"]),planSlot("core","accessory",["obliques"])]}
+  ];
+  const pull=[
+    {name:"Pull A · lats and rows",slots:[planSlot("pull","main",["lats"]),planSlot("pull","main",["upperBack"]),planSlot("pull","accessory",["biceps"]),planSlot("pull","accessory",["traps","shoulders"]),planSlot("core","accessory",["abs"])]},
+    {name:"Pull B · upper back and arms",slots:[planSlot("pull","main",["upperBack","traps"]),planSlot("pull","main",["lats"]),planSlot("pull","accessory",["biceps"]),planSlot("pull","accessory",["forearms"]),planSlot("core","accessory",["obliques"])]}
+  ];
+  const legs=[
+    {name:"Legs A · knee and hip strength",slots:[planSlot("squat","main",["quads"]),planSlot("hinge","main",["hamstrings"]),planSlot("squat","accessory",["glutes","adductors"]),planSlot("hinge","accessory",["glutes"]),planSlot("core","accessory",["abs"])]},
+    {name:"Legs B · posterior and unilateral work",slots:[planSlot("hinge","main",["glutes","hamstrings"]),planSlot("squat","main",["glutes","quads"]),planSlot("hinge","accessory",["hamstrings"]),planSlot("squat","accessory",["calves","adductors"]),planSlot("core","accessory",["obliques"])]}
+  ];
+  const balanced={name:"Full body balance",slots:[planSlot("push","accessory",["chest","shoulders"]),planSlot("pull","accessory",["upperBack","lats"]),planSlot("squat","accessory",["glutes","quads"]),planSlot("hinge","accessory",["hamstrings"]),planSlot("core","accessory",["abs"])]};
+  if(split==="Full body")return fullBody[index%fullBody.length];
+  if(split==="Upper / lower"){
+    if(count===1)return fullBody[index%fullBody.length];
+    if(count===3)return [upper[0],lower[0],balanced][index%3];
+    if(count===5)return [upper[0],lower[0],upper[1],lower[1],balanced][index%5];
+    return (index%2===0?upper:lower)[Math.floor(index/2)%2];
   }
-  return {id: uid(), goal, target, split, focus, cardioDifficulty, includeCardio: includeCardio || (split !== "Cardio" && target === "Improve endurance"), days};
+  if(split==="Push / pull / legs"){
+    if(count===1)return {...fullBody[0],name:"PPL adapted · full-body base"};
+    if(count===2)return [
+      {name:"PPL adapted · push and quads",slots:[planSlot("push","main",["chest"]),planSlot("pull","main",["upperBack"]),planSlot("squat","main",["quads"]),planSlot("hinge","accessory",["glutes"]),planSlot("core","accessory",["abs"])]},
+      {name:"PPL adapted · pull and posterior chain",slots:[planSlot("pull","main",["lats"]),planSlot("push","accessory",["shoulders"]),planSlot("hinge","main",["hamstrings","glutes"]),planSlot("squat","accessory",["quads"]),planSlot("core","accessory",["obliques"])]}
+    ][index%2];
+    if(count===4)return [push[0],pull[0],legs[0],{name:"PPL complement · full-body accessories",slots:balanced.slots}][index%4];
+    if(count===5)return [push[0],pull[0],legs[0],upper[1],lower[1]][index%5];
+    return [push,pull,legs][index%3][Math.floor(index/3)%2];
+  }
+  const cardioStyles=cardioDifficulty==="easy"?["steady","steady","intervals"]:cardioDifficulty==="moderate"?["steady","intervals","power"]:["intervals","power","intervals"];
+  const style=cardioStyles[index%cardioStyles.length];
+  return {name:`Cardio · ${style==="steady"?"aerobic base":style==="power"?"power intervals":"interval focus"}`,slots:[planSlot("conditioning","main",[],style)]};
+}
+
+function exerciseArchetype(exercise) {
+  const name=normalizeSearchText(exercise.name);
+  const pattern=exercise.pattern;
+  const isolation=/curl|raise|fly|crossover|pushdown|kickback|calf raise|leg extension|leg curl|shrug|wrist|adduction|abduction|pressdown|extension/.test(name);
+  let focus="",family=pattern;
+  if(pattern==="push"){
+    focus=/tricep|pushdown|kickback|extension/.test(name)?"triceps":/shoulder|overhead|lateral|front raise|pike/.test(name)?"shoulders":"chest";
+    family=`push-${focus}-${/fly|crossover|pec deck/.test(name)?"fly":isolation?"isolation":"press"}`;
+  }else if(pattern==="pull"){
+    focus=/curl/.test(name)?"biceps":/face pull|rear delt|reverse fly|pull apart/.test(name)?"shoulders":/pulldown|pull up|chin up|lat/.test(name)?"lats":/shrug/.test(name)?"traps":"upperBack";
+    family=`pull-${focus}-${/row/.test(name)?"row":/pulldown|pull up|chin up/.test(name)?"vertical":isolation?"isolation":"compound"}`;
+  }else if(pattern==="squat"){
+    focus=/calf raise/.test(name)?"calves":/adductor|cossack/.test(name)?"adductors":/glute|hip thrust/.test(name)?"glutes":/lunge|split squat|step up/.test(name)?"glutes":"quads";
+    family=`squat-${/lunge|split squat|step up|cossack/.test(name)?"unilateral":focus}-${isolation?"isolation":"compound"}`;
+  }else if(pattern==="hinge"){
+    focus=/back extension|hyperextension/.test(name)?"lowerBack":/leg curl|hamstring/.test(name)?"hamstrings":/glute|hip thrust|bridge/.test(name)?"glutes":"hamstrings";
+    family=`hinge-${focus}-${isolation?"isolation":"compound"}`;
+  }else if(pattern==="core"){
+    focus=/wood chop|russian twist|side bend|oblique/.test(name)?"obliques":"abs";
+    family=`core-${/plank|pallof|anti/.test(name)?"stability":focus}`;
+  }else if(pattern==="conditioning"){
+    focus="conditioning";
+    family=`cardio-${exercise.gear}-${/bike/.test(name)?"bike":/row|erg/.test(name)?"row":/run|treadmill/.test(name)?"run":/skierg|ski erg/.test(name)?"ski":/jump rope/.test(name)?"rope":"mixed"}`;
+  }
+  return {focus,family,isolation};
+}
+
+function variationProfile(variation) {
+  return [
+    {name:"Balanced",window:4,focusWeight:5,compoundBonus:3,isolationBonus:3,novelty:2},
+    {name:"Compound focus",window:5,focusWeight:4,compoundBonus:9,isolationBonus:-3,novelty:2},
+    {name:"Target muscle focus",window:5,focusWeight:10,compoundBonus:2,isolationBonus:7,novelty:2},
+    {name:"Extra variety",window:12,focusWeight:5,compoundBonus:2,isolationBonus:5,novelty:9}
+  ][Math.max(0,Math.min(3,Number(variation)||0))];
+}
+
+function scoreExerciseForSlot(exercise,slot,{focus,profile,difficulty,use,familyUse,dayFamilies,goal}) {
+  const archetype=exerciseArchetype(exercise);
+  const primary=exercisePrimaryMuscles(exercise);
+  const secondary=exerciseSecondaryMuscles(exercise);
+  const userPrimary=primary.filter(muscle=>focus.includes(muscle)).length;
+  const userSecondary=secondary.filter(muscle=>focus.includes(muscle)).length;
+  const slotPrimary=primary.filter(muscle=>slot.focus.includes(muscle)).length;
+  const slotSecondary=secondary.filter(muscle=>slot.focus.includes(muscle)).length;
+  let score=userPrimary*profile.focusWeight+userSecondary*2+slotPrimary*7+slotSecondary*3;
+  if(slot.role==="main")score+=archetype.isolation?profile.isolationBonus-5:profile.compoundBonus+4;
+  else score+=archetype.isolation?profile.isolationBonus:1;
+  if(dayFamilies.has(archetype.family))score-=12;
+  score-=(familyUse[archetype.family]||0)*profile.novelty;
+  score-=(use[exercise.id]||0)*28;
+  score+=goalExercisePreference(exercise,goal);
+  score+=cardioPreferenceScore(exercise,difficulty,slot.style);
+  return score;
+}
+
+function goalExercisePreference(exercise,goal="") {
+  const request=normalizeSearchText(goal);
+  const name=normalizeSearchText(`${exercise.name} ${exercise.id}`);
+  const preferences=[
+    [["ski erg","skierg"],["ski erg","skierg"]],
+    [["assault bike","air bike","fan bike"],["assault bike","air bike","fan bike"]],
+    [["rower","rowing","rowing erg","rowing machine"],["row","erg"]],
+    [["treadmill","running","run training"],["treadmill","run"]],
+    [["stair climber","stairmaster","stairs"],["stair climber","step mill"]],
+    [["jump rope","skipping"],["jump rope"]],
+    [["bench press","bench"],["bench press","chest press"]],
+    [["deadlift","romanian deadlift","rdl"],["deadlift","romanian deadlift"]],
+    [["squat","squats"],["squat","leg press"]],
+    [["pull up","pullup","chin up"],["pull up","pullup","chin up"]],
+    [["hip thrust","glute bridge"],["hip thrust","glute bridge"]],
+    [["farmer carry","loaded carry","work capacity"],["farmer carry","suitcase carry"]]
+  ];
+  let score=0;
+  for(const [requests,matches] of preferences){
+    if(requests.some(term=>request.includes(normalizeSearchText(term)))&&matches.some(term=>name.includes(normalizeSearchText(term))))score+=14;
+  }
+  return score;
+}
+
+function choosePlanExercise(pool,slot,context) {
+  if(!pool.length)return null;
+  const unused=pool.filter(exercise=>!context.use[exercise.id]);
+  const candidates=unused.length?unused:pool;
+  const ranked=candidates.map(exercise=>({exercise,score:scoreExerciseForSlot(exercise,slot,context)}))
+    .sort((a,b)=>b.score-a.score||a.exercise.name.localeCompare(b.exercise.name));
+  const window=Math.min(ranked.length,context.profile.window);
+  return ranked[Math.floor(Math.random()*window)].exercise;
+}
+
+function progressionGuidance(target,goal,split,cardioDifficulty) {
+  const focus=focusFor(goal).map(label).join(", ");
+  const focusNote=focus?` Priority areas: ${focus}.`:" The selected split keeps the major movement patterns balanced.";
+  if(split==="Cardio"){
+    const effort=cardioDifficultyName(cardioDifficulty).toLowerCase();
+    return `Cardio focus (${effort}): follow the work and recovery intervals shown for each session. Build capacity by adding a small amount of time or one interval at a time, and keep recovery periods easy enough to repeat the next session.`;
+  }
+  if(target==="Get stronger")return `Strength focus: use a controlled load that leaves about 1–3 good repetitions in reserve on work sets. Rest fully between main lifts. When every set reaches the prescribed reps with clean form in two sessions, raise the load by the smallest practical amount.${focusNote}`;
+  if(target==="Build muscle")return `Muscle-building focus: use a smooth full range you can control and finish most sets with about 1–3 repetitions in reserve. Once you reach the target reps on every set in two sessions, increase the load slightly.${focusNote}`;
+  if(target==="Improve endurance")return `Endurance focus: keep strength repetitions controlled and build cardio gradually. Increase only one variable at a time—pace, interval rounds, or total minutes—and keep easier sessions genuinely comfortable.${focusNote}`;
+  return `General fitness focus: keep repetitions controlled and leave a few good repetitions in reserve. Add a small amount of load or repetitions after the current prescription feels repeatable with solid form.${focusNote}`;
+}
+
+function exercisePrescription(exercise,target,role,difficulty) {
+  if(exercise.pattern==="conditioning")return {sets:1,reps:cardioDurationFor(exercise,difficulty),restSeconds:0,unit:"min"};
+  const timed=/plank|hold|wall sit/i.test(exercise.name);
+  const archetype=exerciseArchetype(exercise);
+  const main=role==="main";
+  if(timed)return {sets:3,reps:target==="Improve endurance"?45:30,restSeconds:60,unit:"sec"};
+  if(target==="Get stronger")return archetype.isolation
+    ? {sets:3,reps:10,restSeconds:75,unit:"reps"}
+    : main?{sets:4,reps:5,restSeconds:180,unit:"reps"}:{sets:3,reps:8,restSeconds:120,unit:"reps"};
+  if(target==="Build muscle")return archetype.isolation
+    ? {sets:3,reps:12,restSeconds:75,unit:"reps"}
+    : main?{sets:4,reps:8,restSeconds:120,unit:"reps"}:{sets:3,reps:10,restSeconds:90,unit:"reps"};
+  if(target==="Improve endurance")return archetype.isolation
+    ? {sets:2,reps:15,restSeconds:60,unit:"reps"}
+    : main?{sets:3,reps:12,restSeconds:75,unit:"reps"}:{sets:2,reps:12,restSeconds:60,unit:"reps"};
+  return archetype.isolation
+    ? {sets:2,reps:12,restSeconds:60,unit:"reps"}
+    : main?{sets:3,reps:8,restSeconds:90,unit:"reps"}:{sets:2,reps:10,restSeconds:75,unit:"reps"};
+}
+
+function planItemSummary(item) {
+  const timed=/plank|hold|wall sit/i.test(item.exercise.name);
+  const unit=item.exercise.pattern==="conditioning"?"min":timed?"sec":"reps";
+  const work=`${item.sets} × ${item.reps} ${unit}`;
+  if(item.exercise.pattern==="conditioning")return `${work} · ${String(item.cardioStyle||"cardio").replace(/^./,letter=>letter.toUpperCase())}`;
+  const seconds=Number(item.restSeconds)||0;
+  const rest=seconds?`${seconds>=120&&seconds%60===0?`${seconds/60} min`:`${seconds} sec`} rest`:"rest as needed";
+  return `${item.role==="main"?"Main lift":item.role==="accessory"?"Accessory":"Exercise"} · ${work} · ${rest}`;
+}
+
+function makePlan({goal, target, split, count, variation, gear = [], focus = [], weekdays = defaultWeeklyDays(count), scheduledDates = [], includeCardio = false, startIndex = 0, cardioDifficulty = "moderate"}) {
+  focus=Array.isArray(focus)&&focus.length?focus:focusFor(goal);
+  const days=[];
+  const use={};
+  const familyUse={};
+  const wantsCardio=split==="Cardio"||includeCardio||target==="Improve endurance"||goalRequestsCardio(goal);
+  const profile=variationProfile(variation);
+  const available=data.library.filter(exercise=>gear.includes(exercise.gear)||(wantsCardio&&["bodyweight","cardio"].includes(exercise.gear)));
+  for(let index=0;index<count;index++){
+    const blueprint=sessionBlueprint(split,index+startIndex,cardioDifficulty,count);
+    const slots=[...blueprint.slots];
+    if(wantsCardio&&split!=="Cardio"){
+      const cardioStyle=cardioDifficulty==="easy"?"steady":cardioDifficulty==="moderate"?["steady","intervals","power"][index%3]:["intervals","power","intervals"][index%3];
+      slots.push(planSlot("conditioning","main",[],cardioStyle));
+    }
+    const dayFamilies=new Set();
+    const items=[];
+    for(const slot of slots){
+      const pool=available.filter(exercise=>exercise.pattern===slot.pattern);
+      const picked=choosePlanExercise(pool,slot,{focus,profile,difficulty:cardioDifficulty,use,familyUse,dayFamilies,goal});
+      if(!picked)continue;
+      const archetype=exerciseArchetype(picked);
+      const prescription=exercisePrescription(picked,target,slot.role,cardioDifficulty);
+      use[picked.id]=(use[picked.id]||0)+1;
+      familyUse[archetype.family]=(familyUse[archetype.family]||0)+1;
+      dayFamilies.add(archetype.family);
+      items.push({id:uid(),exercise:picked,role:slot.role,cardioStyle:slot.style||"",sets:prescription.sets,reps:prescription.reps,restSeconds:prescription.restSeconds});
+    }
+    days.push({id:uid(),name:`Day ${index+1} · ${blueprint.name}`,weekday:weekdays[index]||defaultWeeklyDays(count)[index],scheduledDate:scheduledDates[index]||null,items});
+  }
+  return {id:uid(),goal,target,split,focus,cardioDifficulty,variation:Number(variation)||0,variationName:profile.name,progressionGuidance:progressionGuidance(target,goal,split,cardioDifficulty),includeCardio:wantsCardio,days};
 }
 
 function checkedOptions(options, selected, group) {
@@ -771,7 +984,7 @@ function openBuilder(draft = {}) {
       <label class="check-option"><input id="plan-follow-calendar" type="checkbox" name="followsCalendar" ${followsCalendar ? "checked" : ""}><span>Keep this plan synced with my calendar</span></label>
       <div id="schedule-preview" class="schedule-preview"></div>
     </div>
-    <div class="field"><label>Variation</label><select name="variation">${[1,2,3,4].map((n,i)=>`<option value="${i}">Variation ${n}</option>`).join("")}</select></div>
+    <div class="field"><label>Plan style</label><select name="variation">${planVariationNames.map((name,i)=>`<option value="${i}">${escapeHTML(name)}</option>`).join("")}</select><span class="subtle">Choose a balance, compound, muscle-focus, or higher-variety approach. New plans also rotate exercise choices.</span></div>
     <div class="field"><label for="plan-cardio-difficulty">Cardio difficulty</label><select id="plan-cardio-difficulty" name="cardioDifficulty"><option value="auto">Auto-detect from goal wording</option><option value="easy">Easy / recovery</option><option value="moderate">Moderate</option><option value="hard">Hard</option><option value="very-hard">Very hard</option></select><span id="cardio-difficulty-hint" class="subtle"></span></div>
     <div class="field"><span class="field-label">Equipment you can use</span>${checkedOptions(gearOptions,["bodyweight","dumbbells"],"gear")}</div>
     <div class="field"><label class="check-option"><input type="checkbox" name="includeCardio" value="1"><span>Mix cardio into strength days</span></label><span class="subtle">Adds a cardio block alongside the weights so you can work on both.</span></div>
@@ -848,7 +1061,9 @@ function previewPlan(plan, draft) {
   const cardioNote = plan.includeCardio && plan.split !== "Cardio" ? " · cardio included on strength days" : "";
   const schedule = plan.calendarStart ? "Sessions follow your availability calendar in order." : `Repeats weekly on ${scheduleLabel(plan.days)}.`;
   const cardioLabel=plan.days.some(day=>day.items.some(item=>item.exercise.pattern==="conditioning"))?`<p class="subtle">Cardio intensity: <strong>${escapeHTML(cardioDifficultyName(plan.cardioDifficulty))}</strong></p>`:"";
-  showModal("Plan preview", `<p class="subtle">${escapeHTML(plan.goal)} · ${escapeHTML(plan.target)} · ${escapeHTML(plan.split)}${cardioNote}</p><p class="subtle">${escapeHTML(schedule)}</p>${cardioLabel}${plan.days.map(day => `<div class="card"><div class="row"><strong>${escapeHTML(day.name)}</strong><span class="badge">${escapeHTML(day.scheduledDate ? displayDate(day.scheduledDate) : day.weekday)}</span></div>${day.items.map(item=>`<div class="exercise-row"><div><div class="exercise-title">${escapeHTML(item.exercise.name)}</div><div class="exercise-meta">${item.sets} × ${item.reps} ${item.exercise.pattern === "conditioning" ? "min" : /plank|hold|wall sit/i.test(item.exercise.name) ? "sec" : "reps"}</div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}</div></div>`).join("")}</div>`).join("")}<div class="modal-actions"><button class="button soft" data-action="edit-preview">Back</button><button class="button primary" data-action="save-preview">Save plan</button></div>`, {plan});
+  const styleLabel=plan.variationName?`<p class="subtle">Plan style: <strong>${escapeHTML(plan.variationName)}</strong></p>`:"";
+  const progression=plan.progressionGuidance?`<div class="card"><span class="eyebrow">How to progress</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(plan.progressionGuidance)}</p></div>`:"";
+  showModal("Plan preview", `<p class="subtle">${escapeHTML(plan.goal)} · ${escapeHTML(plan.target)} · ${escapeHTML(plan.split)}${cardioNote}</p><p class="subtle">${escapeHTML(schedule)}</p>${styleLabel}${cardioLabel}${progression}${plan.days.map(day => `<div class="card"><div class="row"><strong>${escapeHTML(day.name)}</strong><span class="badge">${escapeHTML(day.scheduledDate ? displayDate(day.scheduledDate) : day.weekday)}</span></div>${day.items.map(item=>`<div class="exercise-row"><div><div class="exercise-title">${escapeHTML(item.exercise.name)}</div><div class="exercise-meta">${escapeHTML(planItemSummary(item))}</div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}</div></div>`).join("")}</div>`).join("")}<div class="modal-actions"><button class="button soft" data-action="edit-preview">Back</button><button class="button primary" data-action="save-preview">Save plan</button></div>`, {plan});
   modal._builderDraft = draft;
 }
 
@@ -860,13 +1075,15 @@ function renderPlanDetail(plan) {
   const schedule = follows ? (nextDate ? `Next session ${displayDate(nextDate)}` : "Add available dates to schedule more sessions.") : scheduleLabel(plan.days);
   const sessions = plan.days.length === 1 ? "1 session" : `${plan.days.length} sessions`;
   const hasCardio=plan.days.some(day=>day.items.some(item=>item.exercise.pattern==="conditioning"));
-  app.innerHTML = `<button class="text-button" data-action="back-plans">‹ All plans</button>${heading(plan.goal, `${plan.target} · ${plan.split} · ${sessions}${follows ? " in rotation" : " per week"}${cardioNote}`)}
+  const styleNote=plan.variationName?` · ${plan.variationName}`:"";
+  app.innerHTML = `<button class="text-button" data-action="back-plans">‹ All plans</button>${heading(plan.goal, `${plan.target} · ${plan.split} · ${sessions}${follows ? " in rotation" : " per week"}${cardioNote}${styleNote}`)}
+    ${plan.progressionGuidance?`<div class="card"><span class="eyebrow">How to progress</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(plan.progressionGuidance)}</p></div>`:""}
     <div class="card"><div class="row"><div><span class="eyebrow">${follows ? "Follows your calendar" : "Repeats every week"}</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(schedule)}</p></div><button class="button small soft" data-action="edit-schedule">Edit days</button></div></div>
     ${hasCardio?`<div class="card cardio-intensity-setting"><div><span class="eyebrow">Cardio effort</span><p class="subtle" style="margin:5px 0 0">Adjusts interval pace, work time, recovery, and machine settings for cardio sessions in this plan.</p></div><select aria-label="Cardio difficulty" data-plan-cardio-difficulty="${escapeHTML(plan.id)}">${["easy","moderate","hard","very-hard"].map(value=>`<option value="${value}" ${plan.cardioDifficulty===value?"selected":""}>${escapeHTML(cardioDifficultyName(value))}</option>`).join("")}</select></div>`:""}
     <div class="card"><span class="eyebrow">Recovery option</span><h2 class="section-title" style="margin:6px 0">Missed a workout?</h2><p class="subtle">Choose the session you missed and how many sessions you can still fit in. The new schedule skips that session and keeps your original plan.</p><button class="button soft" data-action="missed">Adjust this week</button></div>
     ${plan.days.map((day, index)=>`<section class="card"><div class="row"><div><span class="badge">${escapeHTML(dates[index] ? displayDate(dates[index]) : follows ? "Unscheduled" : day.weekday || "Unscheduled")}</span><p class="eyebrow" style="margin:8px 0 0">${escapeHTML(day.name)}</p><p class="subtle">${day.items.length} exercises</p></div><button class="button small primary" data-log-day="${escapeHTML(day.id)}" data-plan-id="${escapeHTML(plan.id)}" data-scheduled-for="${escapeHTML(dates[index]||"")}">Log session</button></div>
       ${muscleMap(day.items.map(item=>item.exercise),day)}
-      ${day.items.map(item=>`<div class="day-exercise"><div class="row"><div class="day-exercise-copy"><button type="button" class="exercise-title-button" data-view-exercise="${escapeHTML(item.exercise.id)}" aria-label="View ${escapeHTML(item.exercise.name)} profile">${escapeHTML(item.exercise.name)}</button><div class="exercise-meta">${item.sets} × ${item.reps} ${item.exercise.pattern === "conditioning" ? "min" : /plank|hold|wall sit/i.test(item.exercise.name) ? "sec" : "reps"}</div><div class="subtle day-exercise-last">${escapeHTML(lastExerciseSummary(item.exercise.id))}</div></div><button class="text-button" data-swap="${escapeHTML(item.id)}" data-day="${escapeHTML(day.id)}">Swap</button></div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}<div class="row plan-set-controls" style="justify-content:flex-start;margin-top:8px"><span class="subtle">Sets</span>${stepper(item.sets,`sets:${day.id}:${item.id}`)}<span class="subtle">${item.exercise.pattern === "conditioning" ? "Minutes" : /plank|hold|wall sit/i.test(item.exercise.name) ? "Seconds" : "Reps"}</span>${stepper(item.reps,`reps:${day.id}:${item.id}`)}</div></div>`).join("")}
+       ${day.items.map(item=>`<div class="day-exercise"><div class="row"><div class="day-exercise-copy"><button type="button" class="exercise-title-button" data-view-exercise="${escapeHTML(item.exercise.id)}" aria-label="View ${escapeHTML(item.exercise.name)} profile">${escapeHTML(item.exercise.name)}</button><div class="exercise-meta">${escapeHTML(planItemSummary(item))}</div><div class="subtle day-exercise-last">${escapeHTML(lastExerciseSummary(item.exercise.id))}</div></div><button class="text-button" data-swap="${escapeHTML(item.id)}" data-day="${escapeHTML(day.id)}">Swap</button></div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}<div class="row plan-set-controls" style="justify-content:flex-start;margin-top:8px"><span class="subtle">Sets</span>${stepper(item.sets,`sets:${day.id}:${item.id}`)}<span class="subtle">${item.exercise.pattern === "conditioning" ? "Minutes" : /plank|hold|wall sit/i.test(item.exercise.name) ? "Seconds" : "Reps"}</span>${stepper(item.reps,`reps:${day.id}:${item.id}`)}</div></div>`).join("")}
       <button class="text-button" data-add-exercise="${escapeHTML(day.id)}">＋ Add exercise</button></section>`).join("")}
     <button class="button danger full" data-action="delete-plan">Delete this plan</button>`;
 }
@@ -1252,12 +1469,26 @@ function pickerResults(query,dayId,swapId) {
 }
 
 function chooseExerciseForPlan(exercise,dayId,swapId) {
-  const day=getPlan(openPlanId)?.days.find(item=>item.id===dayId);
+  const plan=getPlan(openPlanId);
+  const day=plan?.days.find(item=>item.id===dayId);
   if(!day||!exercise)return;
   if(swapId){
     const item=day.items.find(entry=>entry.id===swapId);
-    if(item){item.exercise=exercise;item.reps=exercise.pattern==="conditioning"?cardioDurationFor(exercise):item.reps;item.sets=exercise.pattern==="conditioning"?1:item.sets;}
-  } else day.items.push({id:uid(),exercise,sets:exercise.pattern==="conditioning"?1:3,reps:exercise.pattern==="conditioning"?cardioDurationFor(exercise):10});
+    if(item){
+      item.exercise=exercise;
+      if(exercise.pattern==="conditioning"){
+        item.role="main";item.cardioStyle=item.cardioStyle||((plan.cardioDifficulty||"moderate")==="easy"?"steady":"intervals");
+      }else{
+        item.role=item.role||"accessory";item.cardioStyle="";
+      }
+      const prescription=exercisePrescription(exercise,plan.target,item.role,plan.cardioDifficulty||"moderate");
+      item.sets=prescription.sets;item.reps=prescription.reps;item.restSeconds=prescription.restSeconds;
+    }
+  } else {
+    const role=exercise.pattern==="conditioning"?"main":"accessory";
+    const prescription=exercisePrescription(exercise,plan.target,role,plan.cardioDifficulty||"moderate");
+    day.items.push({id:uid(),exercise,role,cardioStyle:exercise.pattern==="conditioning"?((plan.cardioDifficulty||"moderate")==="easy"?"steady":"intervals"):"",sets:prescription.sets,reps:prescription.reps,restSeconds:prescription.restSeconds});
+  }
   closeModal();saveAndRender("Workout updated.");
 }
 
@@ -1385,7 +1616,7 @@ document.addEventListener("change",event=>{
   if(event.target.name==="cardioDifficulty"&&event.target.form?.id==="plan-form")cardioDifficultyHint(event.target.form);
   if(event.target.dataset.planCardioDifficulty){
     const plan=getPlan(event.target.dataset.planCardioDifficulty);
-    if(plan){plan.cardioDifficulty=event.target.value;plan.days.forEach(day=>day.items.forEach(item=>{if(item.exercise.pattern==="conditioning")item.reps=cardioDurationFor(item.exercise,plan.cardioDifficulty);}));saveAndRender(`Cardio intensity changed to ${cardioDifficultyName(plan.cardioDifficulty)}.`);}
+    if(plan){plan.cardioDifficulty=event.target.value;plan.progressionGuidance=progressionGuidance(plan.target,plan.goal,plan.split,plan.cardioDifficulty);plan.days.forEach(day=>day.items.forEach(item=>{if(item.exercise.pattern==="conditioning")item.reps=cardioDurationFor(item.exercise,plan.cardioDifficulty);}));saveAndRender(`Cardio intensity changed to ${cardioDifficultyName(plan.cardioDifficulty)}.`);}
   }
   if(event.target.form?.id==="workout-form"&&event.target.name==="weightUnit"){
     const next=event.target.value,previous=workoutWeightUnit;
@@ -1437,7 +1668,7 @@ document.addEventListener("submit", event => {
     const target = draft.target === "auto" ? targetFor(goal) : draft.target;
     const cardioDifficulty=draft.cardioDifficulty==="auto"?cardioDifficultyForGoal(goal):draft.cardioDifficulty;
     const gear = new Set(draft.gear);
-    if (!gear.size && split !== "Cardio") { toast("Choose at least one option for the strength exercises."); return; }
+    if (split !== "Cardio" && ![...gear].some(option=>option!=="cardio")) { toast("Choose at least one strength equipment option, such as bodyweight, dumbbells, or a barbell."); return; }
     if (split === "Cardio" || includeCardio || target === "Improve endurance") {
       gear.add("bodyweight");
       gear.add("cardio");
@@ -1452,7 +1683,7 @@ document.addEventListener("submit", event => {
     if(!plan||missedIndex<0)return;
     const gear=[...new Set(plan.days.flatMap(day=>day.items.map(item=>item.exercise.gear)))];
     const remaining=Number(values.get("remaining"));const orderedDays=[...plan.days.slice(missedIndex+1),...plan.days.slice(0,missedIndex)];const recoveryWeekdays=orderedDays.length>=remaining?orderedDays.slice(0,remaining).map(day=>day.weekday):defaultWeeklyDays(remaining);
-    const recovery=makePlan({goal:`Back on track · ${plan.goal}`,target:plan.target,split:plan.split,count:remaining,variation:1,gear:gear.length?gear:["bodyweight"],focus:plan.focus,weekdays:recoveryWeekdays,includeCardio:plan.includeCardio,startIndex:missedIndex+1,cardioDifficulty:plan.cardioDifficulty||"moderate"});
+    const recovery=makePlan({goal:`Back on track · ${plan.goal}`,target:plan.target,split:plan.split,count:remaining,variation:plan.variation??0,gear:gear.length?gear:["bodyweight"],focus:plan.focus,weekdays:recoveryWeekdays,includeCardio:plan.includeCardio,startIndex:missedIndex+1,cardioDifficulty:plan.cardioDifficulty||"moderate"});
     recovery.createdAt=new Date().toISOString();
     if (plan.calendarStart) {
       const today = dateKey(new Date());
