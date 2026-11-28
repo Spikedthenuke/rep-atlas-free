@@ -205,7 +205,7 @@ function cardioDifficultyForExercise(exercise) {
 }
 
 function cardioDifficultyHint(form) {
-  const suggested=cardioDifficultyForGoal(form.elements.goal.value);
+  const suggested=cardioDifficultyForGoal([data.profile?.overallGoal,form.elements.goal.value].filter(Boolean).join(" "));
   const selected=form.elements.cardioDifficulty.value;
   const hint=form.querySelector("#cardio-difficulty-hint");
   if(!hint)return;
@@ -551,7 +551,7 @@ async function start() {
   const builtInLibrary = [...catalog, ...exerciseLibrary];
   try { data = JSON.parse(localStorage.getItem(storeKey)); } catch { data = null; }
   if (!data || !Array.isArray(data.library)) {
-    data = {library: builtInLibrary, plans: [], goals: [], history: [], availability: [], unavailableDates: [], theme: "light", weightUnit: "lb"};
+    data = {library: builtInLibrary, plans: [], goals: [], history: [], availability: [], unavailableDates: [], theme: "light", weightUnit: "lb", profile:{}};
   }
   const savedLibrary=data.library;
   const savedById=new Map(savedLibrary.map(exercise=>[exercise.id,exercise]));
@@ -560,6 +560,7 @@ async function start() {
   data.plans ||= [];
   data.goals ||= [];
   data.history ||= [];
+  if(!data.profile||typeof data.profile!=="object"||Array.isArray(data.profile))data.profile={};
   persist();
   normalizePlans();
   applyTheme();
@@ -575,6 +576,7 @@ function render() {
   if (tab === "log") renderHistory();
   if (tab === "progress") renderProgress();
   if (tab === "goals") renderGoals();
+  if (tab === "profile") renderProfile();
 }
 
 function heading(title, subtitle) {
@@ -690,13 +692,13 @@ function targetFor(text) {
   const value = normalizeSearchText(text);
   if (/strength|strong|powerlift|heavier lifts|increase my lifts|1rm|power/.test(value)) return "Get stronger";
   if (/muscle|hypertrophy|bulk|build size|gain size|size and strength/.test(value)) return "Build muscle";
-  if (goalRequestsCardio(value) || /fat loss|lose weight|weight loss/.test(value)) return "Improve endurance";
+  if (goalRequestsCardio(value) || /fat loss|lose weight|weight loss|\b(?:lose|drop|reduce|cut|shed)\s+\d+(?:\s+\d+)?\s*(?:lbs?|pounds?|kgs?|kilograms?)\b/.test(value)) return "Improve endurance";
   return "General fitness";
 }
 
 function goalRequestsCardio(text) {
   const value = normalizeSearchText(text);
-  return /cardio|endurance|stamina|conditioning|aerobic|gas tank|work capacity|interval|5k|running|\brun\b|cycling|\bbike\b|swimming|\bswim\b|job test|physical test|firefighter|military|police|tactical|ruck/.test(value);
+  return /cardio|endurance|stamina|conditioning|aerobic|gas tank|work capacity|interval|5k|running|\brun\b|cycling|\bbike\b|swimming|\bswim\b|job test|physical test|firefighter|military|police|tactical|ruck|fat loss|lose weight|weight loss|\b(?:lose|drop|reduce|cut|shed)\s+\d+(?:\s+\d+)?\s*(?:lbs?|pounds?|kgs?|kilograms?)\b/.test(value);
 }
 
 function focusFor(text) {
@@ -934,12 +936,13 @@ function planItemSummary(item) {
   return `${item.role==="main"?"Main lift":item.role==="accessory"?"Accessory":"Exercise"} · ${work} · ${rest}`;
 }
 
-function makePlan({goal, target, split, count, variation, gear = [], focus = [], weekdays = defaultWeeklyDays(count), scheduledDates = [], includeCardio = false, startIndex = 0, cardioDifficulty = "moderate"}) {
-  focus=Array.isArray(focus)&&focus.length?focus:focusFor(goal);
+function makePlan({goal, overallGoal = "", generationGoal = "", target, split, count, variation, gear = [], focus = [], weekdays = defaultWeeklyDays(count), scheduledDates = [], includeCardio = false, startIndex = 0, cardioDifficulty = "moderate"}) {
+  const goalContext=generationGoal||[overallGoal,goal].filter(Boolean).join(". ");
+  focus=Array.isArray(focus)&&focus.length?focus:focusFor(goalContext);
   const days=[];
   const use={};
   const familyUse={};
-  const wantsCardio=split==="Cardio"||includeCardio||target==="Improve endurance"||goalRequestsCardio(goal);
+  const wantsCardio=split==="Cardio"||includeCardio||target==="Improve endurance"||goalRequestsCardio(goalContext);
   const profile=variationProfile(variation);
   const available=data.library.filter(exercise=>gear.includes(exercise.gear)||(wantsCardio&&["bodyweight","cardio"].includes(exercise.gear)));
   for(let index=0;index<count;index++){
@@ -953,7 +956,7 @@ function makePlan({goal, target, split, count, variation, gear = [], focus = [],
     const items=[];
     for(const slot of slots){
       const pool=available.filter(exercise=>exercise.pattern===slot.pattern);
-      const picked=choosePlanExercise(pool,slot,{focus,profile,difficulty:cardioDifficulty,use,familyUse,dayFamilies,goal});
+      const picked=choosePlanExercise(pool,slot,{focus,profile,difficulty:cardioDifficulty,use,familyUse,dayFamilies,goal:goalContext});
       if(!picked)continue;
       const archetype=exerciseArchetype(picked);
       const prescription=exercisePrescription(picked,target,slot.role,cardioDifficulty);
@@ -964,7 +967,7 @@ function makePlan({goal, target, split, count, variation, gear = [], focus = [],
     }
     days.push({id:uid(),name:`Day ${index+1} · ${blueprint.name}`,weekday:weekdays[index]||defaultWeeklyDays(count)[index],scheduledDate:scheduledDates[index]||null,items});
   }
-  return {id:uid(),goal,target,split,focus,cardioDifficulty,variation:Number(variation)||0,variationName:profile.name,progressionGuidance:progressionGuidance(target,goal,split,cardioDifficulty),includeCardio:wantsCardio,days};
+  return {id:uid(),goal,overallGoal,target,split,focus,cardioDifficulty,variation:Number(variation)||0,variationName:profile.name,progressionGuidance:progressionGuidance(target,goalContext,split,cardioDifficulty),includeCardio:wantsCardio,days};
 }
 
 function checkedOptions(options, selected, group) {
@@ -975,10 +978,11 @@ function openBuilder(draft = {}) {
   const today = dateKey(new Date());
   const startDate = draft.startDate || nextAvailableDate(today) || today;
   const rule = data.availabilityRule;
+  const overallGoal=String(data.profile?.overallGoal||"").trim();
   const followsCalendar = draft.followsCalendar ?? Boolean(rule && (!rule.end || rule.end >= today));
   showModal("Build your plan", `<form id="plan-form">
-    <div class="field"><label for="goal-text">What do you want to work toward?</label><textarea id="goal-text" name="goal" required placeholder="For example: build strength, improve cardio endurance, or focus on legs"></textarea></div>
-    <div class="grid2"><div class="field"><label>Training goal</label><select name="target"><option value="auto">Auto-detect from your goal</option><option>Build muscle</option><option>Get stronger</option><option>Improve endurance</option><option>General fitness</option></select></div>
+    <div class="field"><label for="goal-text">Session focus <span class="subtle">(optional)</span></label><textarea id="goal-text" name="goal" placeholder="For example: add extra chest work, practice deadlifts, or focus on SkiErg intervals"></textarea><span class="subtle">${overallGoal?`Your profile goal is included automatically: “${escapeHTML(overallGoal)}”`:`Set an overall goal in Profile to apply it to new plans.`}</span></div>
+    <div class="grid2"><div class="field"><label>Training goal</label><select name="target"><option value="auto">Use my profile goal / auto-detect</option><option>Build muscle</option><option>Get stronger</option><option>Improve endurance</option><option>General fitness</option></select></div>
     <div class="field"><label>Workout split</label><select name="split"><option>Full body</option><option>Upper / lower</option><option>Push / pull / legs</option><option>Cardio</option></select></div></div>
     <div class="field"><label for="plan-start-date">Start on or after</label><input id="plan-start-date" name="startDate" type="date" min="${today}" value="${startDate}" required>
       <label class="check-option"><input id="plan-follow-calendar" type="checkbox" name="followsCalendar" ${followsCalendar ? "checked" : ""}><span>Keep this plan synced with my calendar</span></label>
@@ -1062,8 +1066,9 @@ function previewPlan(plan, draft) {
   const schedule = plan.calendarStart ? "Sessions follow your availability calendar in order." : `Repeats weekly on ${scheduleLabel(plan.days)}.`;
   const cardioLabel=plan.days.some(day=>day.items.some(item=>item.exercise.pattern==="conditioning"))?`<p class="subtle">Cardio intensity: <strong>${escapeHTML(cardioDifficultyName(plan.cardioDifficulty))}</strong></p>`:"";
   const styleLabel=plan.variationName?`<p class="subtle">Plan style: <strong>${escapeHTML(plan.variationName)}</strong></p>`:"";
+  const globalGoalLabel=plan.overallGoal&&plan.overallGoal!==plan.goal?`<p class="subtle">Global goal: ${escapeHTML(plan.overallGoal)}</p>`:"";
   const progression=plan.progressionGuidance?`<div class="card"><span class="eyebrow">How to progress</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(plan.progressionGuidance)}</p></div>`:"";
-  showModal("Plan preview", `<p class="subtle">${escapeHTML(plan.goal)} · ${escapeHTML(plan.target)} · ${escapeHTML(plan.split)}${cardioNote}</p><p class="subtle">${escapeHTML(schedule)}</p>${styleLabel}${cardioLabel}${progression}${plan.days.map(day => `<div class="card"><div class="row"><strong>${escapeHTML(day.name)}</strong><span class="badge">${escapeHTML(day.scheduledDate ? displayDate(day.scheduledDate) : day.weekday)}</span></div>${day.items.map(item=>`<div class="exercise-row"><div><div class="exercise-title">${escapeHTML(item.exercise.name)}</div><div class="exercise-meta">${escapeHTML(planItemSummary(item))}</div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}</div></div>`).join("")}</div>`).join("")}<div class="modal-actions"><button class="button soft" data-action="edit-preview">Back</button><button class="button primary" data-action="save-preview">Save plan</button></div>`, {plan});
+  showModal("Plan preview", `<p class="subtle">${escapeHTML(plan.goal)} · ${escapeHTML(plan.target)} · ${escapeHTML(plan.split)}${cardioNote}</p><p class="subtle">${escapeHTML(schedule)}</p>${globalGoalLabel}${styleLabel}${cardioLabel}${progression}${plan.days.map(day => `<div class="card"><div class="row"><strong>${escapeHTML(day.name)}</strong><span class="badge">${escapeHTML(day.scheduledDate ? displayDate(day.scheduledDate) : day.weekday)}</span></div>${day.items.map(item=>`<div class="exercise-row"><div><div class="exercise-title">${escapeHTML(item.exercise.name)}</div><div class="exercise-meta">${escapeHTML(planItemSummary(item))}</div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}</div></div>`).join("")}</div>`).join("")}<div class="modal-actions"><button class="button soft" data-action="edit-preview">Back</button><button class="button primary" data-action="save-preview">Save plan</button></div>`, {plan});
   modal._builderDraft = draft;
 }
 
@@ -1076,7 +1081,9 @@ function renderPlanDetail(plan) {
   const sessions = plan.days.length === 1 ? "1 session" : `${plan.days.length} sessions`;
   const hasCardio=plan.days.some(day=>day.items.some(item=>item.exercise.pattern==="conditioning"));
   const styleNote=plan.variationName?` · ${plan.variationName}`:"";
+  const globalGoalNote=plan.overallGoal&&plan.overallGoal!==plan.goal?`<p class="subtle">Global goal: ${escapeHTML(plan.overallGoal)}</p>`:"";
   app.innerHTML = `<button class="text-button" data-action="back-plans">‹ All plans</button>${heading(plan.goal, `${plan.target} · ${plan.split} · ${sessions}${follows ? " in rotation" : " per week"}${cardioNote}${styleNote}`)}
+    ${globalGoalNote}
     ${plan.progressionGuidance?`<div class="card"><span class="eyebrow">How to progress</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(plan.progressionGuidance)}</p></div>`:""}
     <div class="card"><div class="row"><div><span class="eyebrow">${follows ? "Follows your calendar" : "Repeats every week"}</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(schedule)}</p></div><button class="button small soft" data-action="edit-schedule">Edit days</button></div></div>
     ${hasCardio?`<div class="card cardio-intensity-setting"><div><span class="eyebrow">Cardio effort</span><p class="subtle" style="margin:5px 0 0">Adjusts interval pace, work time, recovery, and machine settings for cardio sessions in this plan.</p></div><select aria-label="Cardio difficulty" data-plan-cardio-difficulty="${escapeHTML(plan.id)}">${["easy","moderate","hard","very-hard"].map(value=>`<option value="${value}" ${plan.cardioDifficulty===value?"selected":""}>${escapeHTML(cardioDifficultyName(value))}</option>`).join("")}</select></div>`:""}
@@ -1408,6 +1415,70 @@ function renderGoals() {
   app.innerHTML = `${heading("Goals", "Set a measurable target and update your progress as you go.")}<button class="button primary" data-action="new-goal">＋ Add a goal</button><h2 class="section-title">Your targets</h2>${data.goals.length ? data.goals.map(goal=>{const progress=Math.max(0,Math.min(1,goal.current/goal.target));return `<section class="card"><div class="row"><strong>${escapeHTML(goal.name)}</strong><button class="text-button" data-edit-goal="${escapeHTML(goal.id)}">Update</button></div><div class="progress"><span style="width:${progress*100}%"></span></div><div class="row subtle"><span>${escapeHTML(goal.current)} / ${escapeHTML(goal.target)} ${escapeHTML(goal.unit)}</span><button class="text-button" data-delete-goal="${escapeHTML(goal.id)}">Remove</button></div></section>`}).join("") : `<div class="card empty"><b>No goals set</b>Add a target you can measure.</div>`}`;
 }
 
+function weightGoalSummary(goalText,currentWeight,weightUnit) {
+  const text=String(goalText||"");
+  const match=text.match(/\b(lose|drop|reduce|cut|shed|gain|add)\s+(?:(?:about|around|approximately)\s+)?(\d+(?:\.\d+)?)\s*(lb|lbs|pound|pounds|kg|kgs|kilogram|kilograms)?\b/i);
+  if(!match)return "";
+  const amount=Number(match[2]);
+  const writtenUnit=String(match[3]||weightUnit).toLowerCase();
+  const sourceUnit=writtenUnit.startsWith("k")?"kg":"lb";
+  const change=convertWeight(amount,sourceUnit,weightUnit);
+  const losing=/^(lose|drop|reduce|cut|shed)$/i.test(match[1]);
+  const time=text.match(/\b(?:in|within|over)\s+(\d+(?:\.\d+)?)\s*(days?|weeks?|months?|years?)\b/i);
+  const timeframe=time?` over ${time[1]} ${time[2]}`:"";
+  const current=Number(currentWeight);
+  if(Number.isFinite(current)&&current>0){
+    const target=current+(losing?-change:change);
+    return `At ${current} ${weightUnit}, this works out to about ${target.toFixed(target%1?1:0)} ${weightUnit}${timeframe}.`;
+  }
+  return `Goal noted: ${losing?"lose":"gain"} about ${amount} ${sourceUnit}${timeframe}. Add your current weight above to estimate a target weight.`;
+}
+
+function renderProfile() {
+  const profile=data.profile||{};
+  const weightUnit=profile.weightUnit||data.weightUnit||"lb";
+  const summary=weightGoalSummary(profile.overallGoal,profile.weight,weightUnit);
+  app.innerHTML=`${heading("Profile", "Your personal details and overall goal guide new workout plans.")}
+    <p class="safe-note">Profile details, your overall goal, plans, and logs are stored on this phone and included in your backup.</p>
+    <form id="profile-form" class="card">
+      <span class="eyebrow">About you</span>
+      <div class="grid2" style="margin-top:10px"><div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" inputmode="numeric" min="1" max="120" step="1" value="${escapeHTML(profile.age??"")}" placeholder="Optional"></div><div class="field"><label for="profile-gender">Gender</label><select id="profile-gender" name="gender"><option value="">Prefer not to say</option><option value="woman" ${profile.gender==="woman"?"selected":""}>Woman</option><option value="man" ${profile.gender==="man"?"selected":""}>Man</option><option value="nonbinary" ${profile.gender==="nonbinary"?"selected":""}>Non-binary</option><option value="selfDescribe" ${profile.gender==="selfDescribe"?"selected":""}>Self describe</option></select></div></div>
+      <div id="profile-gender-details-field" class="field" ${profile.gender==="selfDescribe"?"":"hidden"}><label for="profile-gender-details">Describe your gender (optional)</label><input id="profile-gender-details" name="genderDetails" value="${escapeHTML(profile.genderDetails||"")}" maxlength="80"></div>
+      <div class="grid2"><div class="field"><label for="profile-weight">Current weight</label><input id="profile-weight" name="weight" type="number" inputmode="decimal" min="0" step="0.1" value="${escapeHTML(profile.weight??"")}" placeholder="Optional"></div><div class="field"><label for="profile-weight-unit">Weight unit</label><select id="profile-weight-unit" name="weightUnit"><option value="lb" ${weightUnit==="lb"?"selected":""}>lb</option><option value="kg" ${weightUnit==="kg"?"selected":""}>kg</option></select></div></div>
+      <div class="grid2"><div class="field"><label for="profile-height">Height</label><input id="profile-height" name="height" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${escapeHTML(profile.height??"")}" placeholder="Optional"><span class="subtle">Enter total inches or centimeters.</span></div><div class="field"><label for="profile-height-unit">Height unit</label><select id="profile-height-unit" name="heightUnit"><option value="in" ${profile.heightUnit==="in"?"selected":""}>inches</option><option value="cm" ${profile.heightUnit==="cm"?"selected":""}>cm</option></select></div></div>
+      <div class="field"><label for="profile-activity">Usual activity level</label><select id="profile-activity" name="activityLevel"><option value="" ${!profile.activityLevel?"selected":""}>Choose if you want</option><option value="light" ${profile.activityLevel==="light"?"selected":""}>Mostly seated / light activity</option><option value="some" ${profile.activityLevel==="some"?"selected":""}>Lightly active</option><option value="active" ${profile.activityLevel==="active"?"selected":""}>Active most days</option><option value="very-active" ${profile.activityLevel==="very-active"?"selected":""}>Very active</option></select></div>
+      <button class="button soft full" type="submit">Save profile</button>
+    </form>
+    <form id="global-goal-form" class="card">
+      <span class="eyebrow">Overall goal</span>
+      <div class="field" style="margin-top:10px"><label for="profile-overall-goal">What are you working toward?</label><textarea id="profile-overall-goal" name="overallGoal" rows="4" placeholder="For example: I want to lose 15 lb in 12 weeks, build strength, improve my cardio, or prepare for a physical job test.">${escapeHTML(profile.overallGoal||"")}</textarea><span class="subtle">This goal is included automatically when you generate a new plan. You can add a session-specific focus in the plan builder.</span></div>
+      <div class="field"><label for="profile-overall-target">Training focus</label><select id="profile-overall-target" name="overallTarget"><option value="auto" ${!profile.overallTarget||profile.overallTarget==="auto"?"selected":""}>Auto-detect from my goal</option><option value="Build muscle" ${profile.overallTarget==="Build muscle"?"selected":""}>Build muscle</option><option value="Get stronger" ${profile.overallTarget==="Get stronger"?"selected":""}>Get stronger</option><option value="Improve endurance" ${profile.overallTarget==="Improve endurance"?"selected":""}>Improve endurance</option><option value="General fitness" ${profile.overallTarget==="General fitness"?"selected":""}>General fitness</option></select></div>
+      <p id="profile-weight-goal-summary" class="subtle" ${summary?"":"hidden"}>${escapeHTML(summary)}</p>
+      <button class="button primary full" type="submit">Save overall goal</button>
+    </form>`;
+  updateProfileGenderField(document.querySelector("#profile-form"));
+  const form=document.querySelector("#profile-form");
+  form.dataset.weightUnit=weightUnit;
+  form.dataset.heightUnit=profile.heightUnit||"in";
+}
+
+function updateProfileGenderField(form) {
+  const field=form?.querySelector("#profile-gender-details-field");
+  if(field)field.hidden=form.elements.gender.value!=="selfDescribe";
+}
+
+function updateWeightGoalPreview() {
+  const form=document.querySelector("#global-goal-form");
+  const preview=document.querySelector("#profile-weight-goal-summary");
+  if(!form||!preview)return;
+  const profileForm=document.querySelector("#profile-form");
+  const weight=profileForm?.elements.weight.value||data.profile?.weight||"";
+  const unit=profileForm?.elements.weightUnit.value||data.profile?.weightUnit||data.weightUnit||"lb";
+  const summary=weightGoalSummary(form.elements.overallGoal.value,weight,unit);
+  preview.textContent=summary;
+  preview.hidden=!summary;
+}
+
 function openGoalEditor(goal = {id:"",name:"",current:0,target:0,unit:""}) {
   showModal(goal.id ? "Update goal" : "New goal", `<form id="goal-form" data-id="${escapeHTML(goal.id)}"><div class="field"><label>Goal</label><input name="name" required value="${escapeHTML(goal.name)}" placeholder="e.g. Cycle 50 miles this month"></div><div class="grid2"><div class="field"><label>Current progress</label><input name="current" type="number" min="0" step="any" required value="${goal.current}"></div><div class="field"><label>Target</label><input name="target" type="number" min="0.01" step="any" required value="${goal.target}"></div></div><div class="field"><label>Unit</label><input name="unit" value="${escapeHTML(goal.unit)}" placeholder="miles, workouts, lb"></div><div class="modal-actions"><button class="button soft" type="button" data-close>Cancel</button><button class="button primary">Save goal</button></div></form>`);
 }
@@ -1602,6 +1673,7 @@ document.addEventListener("input", event => {
   if(event.target.id==="library-search"){librarySearch=event.target.value;drawLibraryResults();}
   if(event.target.id==="picker-search"){const query=event.target.value;modal.dataset.pickerQuery=query;const day=modal.dataset.pickerDay;modal.querySelector("#picker-results").innerHTML=pickerResults(query,day,modal.dataset.pickerSwap);}
   if(event.target.id==="goal-text")cardioDifficultyHint(event.target.form);
+  if(event.target.form?.id==="global-goal-form"||event.target.form?.id==="profile-form")updateWeightGoalPreview();
   if (["plan-start-date", "plan-follow-calendar"].includes(event.target.id)) updateBuilderSchedule(event.target.form);
   if (["availability-type", "availability-duration", "availability-start", "cycle-length"].includes(event.target.id)) updateAvailabilityEditor(event.target.form);
   if (event.target.id === "plan-schedule-type") updateScheduleEditor(event.target.form);
@@ -1614,9 +1686,23 @@ document.addEventListener("input", event => {
 document.addEventListener("change",event=>{
   if(event.target.id==="progress-exercise"){progressExerciseId=event.target.value;renderProgress();}
   if(event.target.name==="cardioDifficulty"&&event.target.form?.id==="plan-form")cardioDifficultyHint(event.target.form);
+  if(event.target.form?.id==="profile-form"&&event.target.name==="gender")updateProfileGenderField(event.target.form);
+  if(event.target.form?.id==="profile-form"&&event.target.name==="weightUnit"){
+    const input=event.target.form.elements.weight;
+    const previous=event.target.form.dataset.weightUnit||data.profile?.weightUnit||data.weightUnit||"lb";
+    if(input.value&&previous!==event.target.value)input.value=Number(convertWeight(input.value,previous,event.target.value).toFixed(1));
+    event.target.form.dataset.weightUnit=event.target.value;
+    updateWeightGoalPreview();
+  }
+  if(event.target.form?.id==="profile-form"&&event.target.name==="heightUnit"){
+    const input=event.target.form.elements.height;
+    const previous=event.target.form.dataset.heightUnit||data.profile?.heightUnit||"in";
+    if(input.value&&previous!==event.target.value)input.value=Number((event.target.value==="cm"?Number(input.value)*2.54:Number(input.value)/2.54).toFixed(1));
+    event.target.form.dataset.heightUnit=event.target.value;
+  }
   if(event.target.dataset.planCardioDifficulty){
     const plan=getPlan(event.target.dataset.planCardioDifficulty);
-    if(plan){plan.cardioDifficulty=event.target.value;plan.progressionGuidance=progressionGuidance(plan.target,plan.goal,plan.split,plan.cardioDifficulty);plan.days.forEach(day=>day.items.forEach(item=>{if(item.exercise.pattern==="conditioning")item.reps=cardioDurationFor(item.exercise,plan.cardioDifficulty);}));saveAndRender(`Cardio intensity changed to ${cardioDifficultyName(plan.cardioDifficulty)}.`);}
+    if(plan){plan.cardioDifficulty=event.target.value;plan.progressionGuidance=progressionGuidance(plan.target,[plan.overallGoal,plan.goal].filter(Boolean).join(". "),plan.split,plan.cardioDifficulty);plan.days.forEach(day=>day.items.forEach(item=>{if(item.exercise.pattern==="conditioning")item.reps=cardioDurationFor(item.exercise,plan.cardioDifficulty);}));saveAndRender(`Cardio intensity changed to ${cardioDifficultyName(plan.cardioDifficulty)}.`);}
   }
   if(event.target.form?.id==="workout-form"&&event.target.name==="weightUnit"){
     const next=event.target.value,previous=workoutWeightUnit;
@@ -1656,6 +1742,23 @@ document.addEventListener("submit", event => {
     saveAndRender("Repeating availability saved.");
     return;
   }
+  if(form.id==="profile-form"){
+    const previous=data.profile||{};
+    const age=String(values.get("age")||"").trim();
+    const weight=String(values.get("weight")||"").trim();
+    const height=String(values.get("height")||"").trim();
+    data.profile={...previous,age:age?Number(age):"",gender:String(values.get("gender")||""),genderDetails:String(values.get("genderDetails")||"").trim(),weight:weight?Number(weight):"",weightUnit:values.get("weightUnit")||"lb",height:height?Number(height):"",heightUnit:values.get("heightUnit")||"in",activityLevel:String(values.get("activityLevel")||"")};
+    data.weightUnit=data.profile.weightUnit;
+    persist();updateWeightGoalPreview();toast("Profile saved.");
+    return;
+  }
+  if(form.id==="global-goal-form"){
+    data.profile||={};
+    data.profile.overallGoal=String(values.get("overallGoal")||"").trim();
+    data.profile.overallTarget=String(values.get("overallTarget")||"auto");
+    persist();updateWeightGoalPreview();toast(data.profile.overallGoal?"Overall goal saved and will guide new plans.":"Overall goal cleared.");
+    return;
+  }
   if(form.id==="plan-form"){
     const draft = {
       goal: String(values.get("goal")).trim(), target: values.get("target"), split: values.get("split"),
@@ -1664,9 +1767,14 @@ document.addEventListener("submit", event => {
     };
     const scheduledDates = builderDates(draft.startDate, draft.followsCalendar);
     if (!scheduledDates.length) { toast("Choose a start date with available training days."); return; }
-    const {goal, split, includeCardio, variation} = draft;
-    const target = draft.target === "auto" ? targetFor(goal) : draft.target;
-    const cardioDifficulty=draft.cardioDifficulty==="auto"?cardioDifficultyForGoal(goal):draft.cardioDifficulty;
+    const sessionGoal=draft.goal;
+    const overallGoal=String(data.profile?.overallGoal||"").trim();
+    const generationGoal=[overallGoal,sessionGoal].filter(Boolean).join(". ");
+    const goal=sessionGoal||overallGoal||"General fitness";
+    const {split, includeCardio, variation} = draft;
+    const profileTarget=data.profile?.overallTarget;
+    const target = draft.target === "auto" ? (profileTarget&&profileTarget!=="auto"?profileTarget:targetFor(generationGoal)) : draft.target;
+    const cardioDifficulty=draft.cardioDifficulty==="auto"?cardioDifficultyForGoal(generationGoal):draft.cardioDifficulty;
     const gear = new Set(draft.gear);
     if (split !== "Cardio" && ![...gear].some(option=>option!=="cardio")) { toast("Choose at least one strength equipment option, such as bodyweight, dumbbells, or a barbell."); return; }
     if (split === "Cardio" || includeCardio || target === "Improve endurance") {
@@ -1674,7 +1782,7 @@ document.addEventListener("submit", event => {
       gear.add("cardio");
     }
     const weekdays = scheduledDates.map(weekdayForDate);
-    const plan = makePlan({goal, target, split, count:weekdays.length, variation, gear:[...gear], focus:focusFor(goal), weekdays, scheduledDates, includeCardio, cardioDifficulty});
+    const plan = makePlan({goal,overallGoal,generationGoal,target,split,count:weekdays.length,variation,gear:[...gear],focus:focusFor(generationGoal),weekdays,scheduledDates,includeCardio,cardioDifficulty});
     if (draft.followsCalendar) plan.calendarStart = draft.startDate;
     previewPlan(plan, draft);
   }
@@ -1683,7 +1791,7 @@ document.addEventListener("submit", event => {
     if(!plan||missedIndex<0)return;
     const gear=[...new Set(plan.days.flatMap(day=>day.items.map(item=>item.exercise.gear)))];
     const remaining=Number(values.get("remaining"));const orderedDays=[...plan.days.slice(missedIndex+1),...plan.days.slice(0,missedIndex)];const recoveryWeekdays=orderedDays.length>=remaining?orderedDays.slice(0,remaining).map(day=>day.weekday):defaultWeeklyDays(remaining);
-    const recovery=makePlan({goal:`Back on track · ${plan.goal}`,target:plan.target,split:plan.split,count:remaining,variation:plan.variation??0,gear:gear.length?gear:["bodyweight"],focus:plan.focus,weekdays:recoveryWeekdays,includeCardio:plan.includeCardio,startIndex:missedIndex+1,cardioDifficulty:plan.cardioDifficulty||"moderate"});
+    const recovery=makePlan({goal:`Back on track · ${plan.goal}`,overallGoal:plan.overallGoal||"",target:plan.target,split:plan.split,count:remaining,variation:plan.variation??0,gear:gear.length?gear:["bodyweight"],focus:plan.focus,weekdays:recoveryWeekdays,includeCardio:plan.includeCardio,startIndex:missedIndex+1,cardioDifficulty:plan.cardioDifficulty||"moderate"});
     recovery.createdAt=new Date().toISOString();
     if (plan.calendarStart) {
       const today = dateKey(new Date());

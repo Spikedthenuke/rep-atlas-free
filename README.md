@@ -13,8 +13,9 @@ GitHub Free Pages hosting requires a public repository. The source and website a
 - Build full body, upper/lower, push/pull/legs, cardio, and mixed strength/cardio plans.
 - Mark individual dates or repeat availability on chosen weekdays or a rolling cycle. Set a last date or let it repeat indefinitely. Plans can follow the availability calendar or repeat on fixed weekdays.
 - Recover after a missed workout by rescheduling the remaining split appropriately.
-- Set goals, explore plan variations, track workout history, and edit or create exercises.
-- Search a library of 199 exercises.
+- Save profile details and a plain-language overall goal, such as losing a target amount of weight over a chosen time. New plans use that goal automatically.
+- Set measurable goals, explore plan variations, track workout history, and edit or create exercises.
+- Search a library of 1,401 exercises.
 - View front and back muscle maps with selected groups highlighted in red.
 - Switch light and dark appearance with a slider.
 - Use the site offline after it has been opened once and cached.

@@ -570,7 +570,7 @@ main {
   left: 0;
   right: 0;
   display: grid;
-  grid-template-columns: repeat(5,minmax(0,1fr));
+  grid-template-columns: repeat(6,minmax(0,1fr));
   padding: 7px 12px calc(7px + env(safe-area-inset-bottom));
   background: #fffc;
   border-top: 1px solid var(--line);
@@ -585,7 +585,7 @@ main {
   gap: 3px;
   color: #85848a;
   font: inherit;
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 650;
   padding: 3px;
   white-space: nowrap
@@ -979,6 +979,6 @@ main {
 
 @media (max-width: 360px) {
   #workout-form .grid2 { grid-template-columns: minmax(0, 1fr) }
-  .tab { font-size: 9px }
+  .tab { font-size: 8px }
   .metric-card { padding-inline: 10px }
 }
