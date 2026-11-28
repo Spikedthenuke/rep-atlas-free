@@ -1848,8 +1848,8 @@ start().catch(()=>{app.innerHTML=`<div class="card empty"><b>Could not load Rep 
 
 
 
-let workoutExerciseSearch = "";
-let logSelectedExerciseId = "";
+workoutExerciseSearch = "";
+logSelectedExerciseId = "";
 function workoutsForDate(date) {
   return data.history.filter(workout => workoutDateKey(workout) === date).sort((a,b) => new Date(a.date) - new Date(b.date));
 }
