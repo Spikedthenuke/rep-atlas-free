@@ -982,3 +982,19 @@ main {
   .tab { font-size: 8px }
   .metric-card { padding-inline: 10px }
 }
+
+
+
+.history-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto }
+.delete-workout-button { min-height: 36px }
+.log-exercise-results { display: grid; gap: 5px; max-height: 220px; overflow-y: auto; overscroll-behavior: contain; margin: -2px 0 12px }
+.log-search-prompt,.log-search-count { margin: 2px 0 6px }
+.log-exercise-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; min-height: 48px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer }
+.log-exercise-option:hover,.log-exercise-option:focus-visible { border-color: #d8aaaa; background: var(--soft) }
+.log-exercise-option > span:first-child { display: grid; gap: 3px; min-width: 0 }
+.log-exercise-option strong,.log-exercise-option small { overflow-wrap: anywhere }
+.log-exercise-option small { color: var(--muted); font-size: 11px; line-height: 1.35 }
+.calendar-day.has-workout { border-color: var(--red) }
+.calendar-day-number { display: block }
+.calendar-workout-mark { position: absolute; top: 2px; right: 3px; display: grid; place-items: center; min-width: 15px; height: 15px; padding: 0 2px; border-radius: 999px; background: var(--red); color: #fff; font-size: 9px; font-weight: 800; line-height: 1 }
+.calendar-day.selected .calendar-workout-mark { background: var(--paper); color: var(--red) }
