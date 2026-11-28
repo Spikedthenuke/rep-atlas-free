@@ -80,7 +80,7 @@ let openPlanId = null;
 let librarySearch = "";
 let logDraft = [];
 let workoutContext = null;
-let workoutWeightUnit = "lb";
+let workoutWeightUnit = "lb";let workoutExerciseSearch = "";let logSelectedExerciseId = "";
 let progressExerciseId = "";
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 const exerciseSearchTextCache = new WeakMap();
@@ -1434,15 +1434,15 @@ function weightGoalSummary(goalText,currentWeight,weightUnit) {
   return `Goal noted: ${losing?"lose":"gain"} about ${amount} ${sourceUnit}${timeframe}. Add your current weight above to estimate a target weight.`;
 }
 
-function renderProfile() {
-  const profile=data.profile||{};const gender=profile.gender==="man"||profile.gender==="woman"?profile.gender:"";
+function genderCategory(value){if(value==="fighter-jet-male")return "man";if(value==="fighter-jet-female")return "woman";return value==="man"||value==="woman"?value:"";}function renderProfile() {
+  const profile=data.profile||{};const genderOption=profile.genderOption||(profile.gender==="man"||profile.gender==="woman"?profile.gender:"prefer-not-to-say");
   const weightUnit=profile.weightUnit||data.weightUnit||"lb";
   const summary=weightGoalSummary(profile.overallGoal,profile.weight,weightUnit);
   app.innerHTML=`${heading("Profile", "Your personal details and overall goal guide new workout plans.")}
     <p class="safe-note">Profile details, your overall goal, plans, and logs are stored on this phone and included in your backup.</p>
     <form id="profile-form" class="card">
       <span class="eyebrow">About you</span>
-      <div class="grid2" style="margin-top:10px"><div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" inputmode="numeric" min="1" max="120" step="1" value="${escapeHTML(profile.age??"")}" placeholder="Optional"></div><div class="field"><label for="profile-gender">Gender</label><select id="profile-gender" name="gender"><option value="man" ${gender==="man"?"selected":""}>Man</option><option value="woman" ${gender==="woman"?"selected":""}>Woman</option><option value="" ${gender===""?"selected":""}>Prefer not to say</option></select></div></div>
+      <div class="grid2" style="margin-top:10px"><div class="field"><label for="profile-age">Age</label><input id="profile-age" name="age" type="number" inputmode="numeric" min="1" max="120" step="1" value="${escapeHTML(profile.age??"")}" placeholder="Optional"></div><div class="field"><label for="profile-gender">Gender</label><select id="profile-gender" name="gender"><option value="man" ${genderOption==="man"?"selected":""}>Man</option><option value="woman" ${genderOption==="woman"?"selected":""}>Woman</option><option value="prefer-not-to-say" ${genderOption==="prefer-not-to-say"?"selected":""}>Prefer not to say</option><option value="fighter-jet-male" ${genderOption==="fighter-jet-male"?"selected":""}>Fighter jet (male)</option><option value="fighter-jet-female" ${genderOption==="fighter-jet-female"?"selected":""}>Fighter jet (female)</option></select></div></div>
       
       <div class="grid2"><div class="field"><label for="profile-weight">Current weight</label><input id="profile-weight" name="weight" type="number" inputmode="decimal" min="0" step="0.1" value="${escapeHTML(profile.weight??"")}" placeholder="Optional"></div><div class="field"><label for="profile-weight-unit">Weight unit</label><select id="profile-weight-unit" name="weightUnit"><option value="lb" ${weightUnit==="lb"?"selected":""}>lb</option><option value="kg" ${weightUnit==="kg"?"selected":""}>kg</option></select></div></div>
       <div class="grid2"><div class="field"><label for="profile-height">Height</label><input id="profile-height" name="height" type="number" inputmode="decimal" min="20" max="300" step="0.1" value="${escapeHTML(profile.height??"")}" placeholder="Optional"><span class="subtle">Enter total inches or centimeters.</span></div><div class="field"><label for="profile-height-unit">Height unit</label><select id="profile-height-unit" name="heightUnit"><option value="in" ${profile.heightUnit==="in"?"selected":""}>inches</option><option value="cm" ${profile.heightUnit==="cm"?"selected":""}>cm</option></select></div></div>
@@ -1747,7 +1747,7 @@ document.addEventListener("submit", event => {
     const age=String(values.get("age")||"").trim();
     const weight=String(values.get("weight")||"").trim();
     const height=String(values.get("height")||"").trim();
-    data.profile={...previous,age:age?Number(age):"",gender:String(values.get("gender")||""),genderDetails:String(values.get("genderDetails")||"").trim(),weight:weight?Number(weight):"",weightUnit:values.get("weightUnit")||"lb",height:height?Number(height):"",heightUnit:values.get("heightUnit")||"in",activityLevel:String(values.get("activityLevel")||"")};
+    const genderOption=String(values.get("gender")||"prefer-not-to-say");const savedProfile={...previous};delete savedProfile.genderDetails;data.profile={...savedProfile,age:age?Number(age):"",gender:genderCategory(genderOption),genderOption,weight:weight?Number(weight):"",weightUnit:values.get("weightUnit")||"lb",height:height?Number(height):"",heightUnit:values.get("heightUnit")||"in",activityLevel:String(values.get("activityLevel")||"")};
     data.weightUnit=data.profile.weightUnit;
     persist();updateWeightGoalPreview();toast("Profile saved.");
     return;
@@ -1845,3 +1845,130 @@ document.querySelector("#restore-file").addEventListener("change",async event=>{
   catch{toast("That backup file could not be opened.");}event.target.value="";
 });
 start().catch(()=>{app.innerHTML=`<div class="card empty"><b>Could not load Rep Atlas</b>Please reopen this page while connected to the internet once.</div>`;});
+
+
+
+let workoutExerciseSearch = "";
+let logSelectedExerciseId = "";
+function workoutsForDate(date) {
+  return data.history.filter(workout => workoutDateKey(workout) === date).sort((a,b) => new Date(a.date) - new Date(b.date));
+}
+function openWorkoutDay(date) {
+  const workouts = workoutsForDate(date);
+  const title = parseDateKey(date).toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});
+  showModal("Workouts · " + title, workouts.length ? workouts.map(workout => historyCard(workout,false)).join("") : '<div class="card empty">No workouts logged on this day.</div>');
+}
+function removeWorkoutRecord(workoutId) {
+  const originalLength = data.history.length;
+  data.history = data.history.filter(workout => workout.id !== workoutId);
+  return data.history.length < originalLength;
+}
+function workoutLogSet(exercise) {
+  const unit = exercise.pattern === "conditioning" ? "min" : /plank|hold|wall sit/i.test(exercise.name) ? "sec" : "reps";
+  return {exercise,amount:unit === "min" ? cardioDurationFor(exercise) : unit === "sec" ? 30 : 10,weight:0,unit,done:false,cardioLog:unit === "min" ? {distance:"",distanceUnit:"mi",setting:"",rpe:""} : null};
+}
+function appendWorkoutSet(exerciseId = logSelectedExerciseId) {
+  const exercise = data.library.find(item => item.id === exerciseId);
+  if (!exercise) return false;
+  logSelectedExerciseId = exercise.id;
+  logDraft.push(workoutLogSet(exercise));
+  return true;
+}
+function workoutExerciseResultsMarkup(query) {
+  const value = String(query || "").trim();
+  if (!value) return '<p class="subtle log-search-prompt">Type an exercise, muscle, or equipment name to search ' + data.library.length + ' workouts.</p>';
+  const found = searchExercises(value), visible = found.slice(0,10), hint = closestSearchMessage(value,found);
+  if (!visible.length) return '<p class="subtle log-search-prompt">No close matches. Try fewer words or search by muscle or equipment.</p>';
+  return (hint ? '<p class="search-hint">' + escapeHTML(hint) + '</p>' : '') + '<p class="subtle log-search-count">' + found.length + ' ' + (found.length === 1 ? 'match' : 'matches') + (found.length > visible.length ? ' · showing ' + visible.length : '') + '</p>' + visible.map(exercise => '<button type="button" class="log-exercise-option" data-log-add-exercise="' + escapeHTML(exercise.id) + '" aria-label="Add ' + escapeHTML(exercise.name) + ' to workout"><span><strong>' + escapeHTML(exercise.name) + '</strong><small>' + escapeHTML(exerciseSummary(exercise)) + '</small></span><span class="exercise-row-cue">Add</span></button>').join('');
+}
+const baseRenderAvailabilityCalendar = renderAvailabilityCalendar;
+renderAvailabilityCalendar = function() {
+  let html = baseRenderAvailabilityCalendar();
+  html = html.replace('Tap a date to change it.','Tap a date to change availability. Marked dates show your logged workouts.');
+  html = html.replace(/<button type="button" class="calendar-day ([^"]*)" data-availability-date="([^"]+)" aria-label="([^"]*)" aria-pressed="([^"]+)"\s*(disabled)?>(\d+)<\/button>/g,function(all,classes,date,ariaLabel,pressed,disabled,day) {
+    const workouts = workoutsForDate(date);
+    if (!workouts.length) return all;
+    const names = workouts.map(workout => workout.name || "Workout");
+    const nextClasses = (classes + " has-workout").trim();
+    const summary = ", " + workouts.length + " logged " + (workouts.length === 1 ? "workout" : "workouts") + ": " + names.join(", ");
+    const marker = workouts.length > 1 ? String(workouts.length) : "✓";
+    return '<button type="button" class="calendar-day ' + nextClasses + '" data-availability-date="' + date + '" data-view-workout-day="' + date + '" title="' + escapeHTML(names.join(", ")) + '" aria-label="' + ariaLabel + escapeHTML(summary) + '" aria-pressed="' + pressed + '"><span class="calendar-day-number">' + day + '</span><span class="calendar-workout-mark" aria-hidden="true">' + marker + '</span></button>';
+  });
+  const monthKey = calendarMonth.getFullYear() + "-" + String(calendarMonth.getMonth()+1).padStart(2,"0");
+  const loggedCount = data.history.filter(workout => String(workoutDateKey(workout) || "").slice(0,7) === monthKey).length;
+  if (loggedCount) html = html.replace(/this month<\/span>/,"this month · " + loggedCount + " logged " + (loggedCount === 1 ? "workout" : "workouts") + "</span>");
+  return html;
+};
+function addWorkoutDeleteButton(html,workout) {
+  const button = '<button type="button" class="text-button delete-workout-button" data-delete-workout="' + escapeHTML(workout.id || "") + '" aria-label="Delete ' + escapeHTML(workout.name || "Workout") + '">Delete</button>';
+  return html.replace(/(<span class="badge">[\s\S]*?<\/span>)<\/div>/,'<div class="history-actions">$1' + button + '</div></div>');
+}
+const baseHistoryCard = historyCard;
+historyCard = function(workout,includeMap=false) { return addWorkoutDeleteButton(baseHistoryCard(workout,includeMap),workout); };
+const baseProgressHistoryItem = progressHistoryItem;
+progressHistoryItem = function(workout) { return addWorkoutDeleteButton(baseProgressHistoryItem(workout),workout); };
+const baseOpenWorkoutEditor = openWorkoutEditor;
+openWorkoutEditor = function(day=null,plan=null,scheduledFor=null) {
+  workoutExerciseSearch = "";
+  logSelectedExerciseId = day && day.items && day.items.length ? day.items[0].exercise.id : "";
+  return baseOpenWorkoutEditor(day,plan,scheduledFor);
+};
+const baseRenderWorkoutEditor = renderWorkoutEditor;
+renderWorkoutEditor = function(name) {
+  baseRenderWorkoutEditor(name);
+  const form = document.querySelector("#workout-form");
+  const select = form && form.querySelector('[name="add-exercise"]');
+  if (!form || !select) return;
+  const oldField = select.closest(".field");
+  const grid = select.closest(".grid2");
+  const field = document.createElement("div");
+  field.className = "field";
+  field.innerHTML = '<label for="log-exercise-search">Find an exercise</label><input id="log-exercise-search" type="search" value="' + escapeHTML(workoutExerciseSearch) + '" placeholder="Search workouts, muscles, or equipment" autocomplete="off">';
+  if (oldField && oldField.parentElement) { oldField.parentElement.insertBefore(field,oldField); oldField.hidden = true; }
+  if (grid) {
+    const results = document.createElement("div");
+    results.id = "log-exercise-results";
+    results.className = "log-exercise-results";
+    results.setAttribute("aria-live","polite");
+    results.innerHTML = workoutExerciseResultsMarkup(workoutExerciseSearch);
+    grid.insertAdjacentElement("afterend",results);
+  }
+  const addButton = form.querySelector('[data-action="append-set"]');
+  if (addButton) addButton.textContent = "Add set";
+  const emptyNote = Array.from(form.querySelectorAll("p")).find(node => node.textContent.includes("Choose an exercise, then add its sets."));
+  if (emptyNote) emptyNote.textContent = "Search above and tap an exercise to add it.";
+};
+document.addEventListener("input",function(event) {
+  if (event.target.id !== "log-exercise-search") return;
+  workoutExerciseSearch = event.target.value;
+  const results = document.querySelector("#log-exercise-results");
+  if (results) results.innerHTML = workoutExerciseResultsMarkup(workoutExerciseSearch);
+},true);
+document.addEventListener("click",function(event) {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.dataset.deleteWorkout) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    const workout = data.history.find(item => item.id === button.dataset.deleteWorkout);
+    if (workout && confirm('Delete the logged workout "' + (workout.name || "Workout") + '"? This cannot be undone.')) {
+      if (!modal.hidden) closeModal();
+      if (removeWorkoutRecord(workout.id)) saveAndRender("Workout deleted.");
+    }
+    return;
+  }
+  if (button.dataset.viewWorkoutDay) {
+    event.preventDefault(); event.stopImmediatePropagation(); openWorkoutDay(button.dataset.viewWorkoutDay); return;
+  }
+  if (button.dataset.logAddExercise) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (!appendWorkoutSet(button.dataset.logAddExercise)) { toast("That exercise could not be added."); return; }
+    const name = document.querySelector('#workout-form [name="name"]')?.value || "Workout";
+    renderWorkoutEditor(name); return;
+  }
+  if (button.dataset.action === "append-set" && !modal.hidden) {
+    event.preventDefault(); event.stopImmediatePropagation();
+    if (!appendWorkoutSet()) { toast("Search for an exercise first."); return; }
+    const name = document.querySelector('#workout-form [name="name"]')?.value || "Workout";
+    renderWorkoutEditor(name);
+  }
+},true);
