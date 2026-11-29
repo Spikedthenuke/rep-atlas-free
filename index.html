@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon-180.png">
-  <link rel="stylesheet" href="./app.css?v=36">
+  <link rel="stylesheet" href="./app.css?v=37">
   <title>Rep Atlas</title>
 </head>
 <body>
@@ -18,6 +18,7 @@
     <a class="brand" href="#plans" aria-label="Rep Atlas home"><span class="brand-mark">R</span><span>Rep Atlas</span></a>
     <button id="backup-button" class="icon-button" type="button" aria-label="Settings and appearance" title="Settings and appearance">⚙</button>
     <input id="restore-file" type="file" accept="application/json,.json" hidden>
+    <input id="plan-file" type="file" accept="application/json,.json" hidden>
   </header>
   <main id="app" aria-live="polite"></main>
   <nav class="tabbar" aria-label="Main navigation">
@@ -29,7 +30,7 @@
     <button data-tab="profile" class="tab"><span>◉</span>Profile</button>
   </nav>
   <div id="modal" class="modal-host" hidden></div>
-  <script src="./app.js?v=38" defer></script>
+  <script src="./app.js?v=39" defer></script>
   <script src="./push.js/push.js" defer></script>
 </body>
 </html>

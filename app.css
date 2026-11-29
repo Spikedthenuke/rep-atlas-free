@@ -509,6 +509,15 @@ main {
 .history-exercise-button > span:first-child { display: grid; gap: 3px; min-width: 0 }
 .history-exercise-button strong { overflow-wrap: anywhere }
 .history-cardio-meta { font-size: 12px; overflow-wrap: anywhere }
+.history-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto }
+.delete-workout-button { min-height: 36px }
+.log-exercise-results { display: grid; gap: 5px; max-height: 220px; overflow-y: auto; overscroll-behavior: contain; margin: -2px 0 12px }
+.log-search-prompt,.log-search-count { margin: 2px 0 6px }
+.log-exercise-option { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; min-height: 48px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); color: var(--ink); font: inherit; text-align: left; cursor: pointer }
+.log-exercise-option:hover,.log-exercise-option:focus-visible { border-color: #d8aaaa; background: var(--soft) }
+.log-exercise-option > span:first-child { display: grid; gap: 3px; min-width: 0 }
+.log-exercise-option strong,.log-exercise-option small { overflow-wrap: anywhere }
+.log-exercise-option small { color: var(--muted); font-size: 11px; line-height: 1.35 }
 .progress-history-card { margin-bottom: 12px }
 .progress-history-list { margin-top: 8px }
 .progress-history-heading { margin-top: 22px; align-items: baseline }
@@ -863,6 +872,10 @@ main {
 .calendar-weekdays { color: var(--muted); text-align: center; font-size: 10px; font-weight: 700; margin-top: 14px }
 .calendar-day { position: relative; min-width: 0; min-height: 43px; padding: 6px 1px; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer }
 .calendar-day.selected { border-color: var(--red); background: var(--red); color: #fff; font-weight: 750 }
+.calendar-day.has-workout { border-color: var(--red) }
+.calendar-day-number { display: block }
+.calendar-workout-mark { position: absolute; top: 2px; right: 3px; display: grid; place-items: center; min-width: 15px; height: 15px; padding: 0 2px; border-radius: 999px; background: var(--red); color: #fff; font-size: 9px; font-weight: 800; line-height: 1 }
+.calendar-day.selected .calendar-workout-mark { background: var(--paper); color: var(--red) }
 .calendar-day:disabled { border-color: transparent; background: transparent; color: var(--muted); opacity: .45; cursor: default }
 .calendar-blank { min-height: 43px }
 .calendar-footer { margin-top: 10px; align-items: center; flex-wrap: wrap; gap: 4px 10px }
@@ -948,6 +961,14 @@ main {
 .row, .exercise-row, .card, .page-title, .modal, .toast { overflow-wrap: anywhere }
 .toast { width: max-content; max-width: calc(100% - 24px); text-align: center }
 
+.plans-list-heading { align-items: center; justify-content: space-between; gap: 10px }
+.plans-list-heading .section-title { margin: 0 }
+.plans-list-heading .button { flex: 0 0 auto }
+.plan-share-card { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-width: 0 }
+.plan-share-card > div { min-width: 0 }
+.plan-share-card p { margin: 6px 0 0 }
+.plan-share-card .button { flex: 0 0 auto; white-space: nowrap }
+
 @media (max-width: 639px) {
   .cardio-intensity-setting { grid-template-columns: minmax(0,1fr) }
   main {
@@ -963,6 +984,8 @@ main {
     padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
   }
   .row { flex-wrap: wrap }
+  .plan-share-card { align-items: stretch; flex-direction: column }
+  .plan-share-card .button { width: 100% }
   .availability-card { padding: 12px }
   .field input, .field select, .field textarea, .searchbox, .modal input, .modal select, .log-set input {
     font-size: 16px;
