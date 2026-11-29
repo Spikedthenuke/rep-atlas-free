@@ -11,12 +11,15 @@ const bootstrapIndex = source.lastIndexOf("start().catch(");
 assert.notEqual(bootstrapIndex, -1, "app startup call should be present");
 source = source.slice(0, bootstrapIndex) + `
 globalThis.__repAtlasTest = {
-  targetFor, goalRequestsCardio, focusFor, weightGoalSummary, makePlan,
-  setData(value) { data = value; }
+  targetFor, goalRequestsCardio, focusFor, weightGoalSummary, makePlan, renderProfile,
+  genderCategory, renderAvailabilityCalendar, workoutsForDate, workoutExerciseResultsMarkup,
+  removeWorkoutRecord, workoutLogSet, createWorkoutRecord, sharedPlanDocument, importSharedPlan,
+  setData(value) { data = value; },
+  getProfileMarkup() { return document.querySelector("#profile-form").innerHTML; }
 };
 `;
 
-const inertElement = {addEventListener() {}};
+const inertElement = {addEventListener() {}, dataset: {}};
 const context = {
   crypto: {randomUUID},
   document: {
@@ -33,6 +36,67 @@ test("plain-language weight-loss goals map to endurance training", () => {
   const goal = "I want to lose 15 lb in 12 weeks";
   assert.equal(app.targetFor(goal), "Improve endurance");
   assert.equal(app.goalRequestsCardio(goal), true);
+});
+
+test("profile offers five gender labels and maps fighter jet choices to male or female", () => {
+  app.setData({profile:{gender:"selfDescribe",genderDetails:"legacy value"}});
+  app.renderProfile();
+  const markup = app.getProfileMarkup();
+  const genderSelect = markup.match(/<select id="profile-gender"[\s\S]*?<\/select>/)?.[0] || "";
+  const options = Array.from(genderSelect.matchAll(/<option\b[^>]*>(.*?)<\/option>/g), match => match[1]);
+  assert.deepEqual(options, ["Man", "Woman", "Prefer not to say", "Fighter jet (male)", "Fighter jet (female)"]);
+  assert.match(genderSelect, /<option value="prefer-not-to-say" selected>Prefer not to say<\/option>/);
+  assert.equal(app.genderCategory("fighter-jet-male"), "man");
+  assert.equal(app.genderCategory("fighter-jet-female"), "woman");
+  assert.doesNotMatch(markup, /Non-binary|Self describe|Describe your gender|genderDetails/);
+});
+
+test("workout logging search returns close exercise matches", () => {
+  app.setData({library:[
+    {id:"bench-press",name:"Barbell Bench Press",pattern:"push",gear:"barbell",muscles:["chest"]},
+    {id:"squat",name:"Barbell Squat",pattern:"squat",gear:"barbell",muscles:["quads"]}
+  ]});
+  const markup=app.workoutExerciseResultsMarkup("benchpress");
+  assert.match(markup,/data-log-add-exercise="bench-press"/);
+  assert.match(markup,/Barbell Bench Press/);
+  assert.doesNotMatch(markup,/data-log-add-exercise="squat"/);
+});
+
+test("logged workout dates are marked on the availability calendar", () => {
+  const now=new Date();
+  const key=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+  app.setData({availability:[],unavailableDates:[],availabilityRule:null,history:[
+    {id:"logged-1",name:"Strength session",date:new Date(now.getFullYear(),now.getMonth(),now.getDate(),12).toISOString(),sets:[]}
+  ]});
+  const markup=app.renderAvailabilityCalendar();
+  assert.match(markup,new RegExp(`data-view-workout-day="${key}"`));
+  assert.match(markup,/calendar-workout-mark/);
+  assert.deepEqual(Array.from(app.workoutsForDate(key),workout=>workout.name),["Strength session"]);
+});
+
+test("deleting a workout removes only that saved log", () => {
+  app.setData({history:[{id:"keep",name:"Keep"},{id:"delete",name:"Delete"}]});
+  assert.equal(app.removeWorkoutRecord("delete"),true);
+  assert.equal(app.removeWorkoutRecord("missing"),false);
+  assert.deepEqual(Array.from(app.workoutsForDate("invalid"),workout=>workout.id),[]);
+});
+
+test("sets added from search get a useful cardio logging preset", () => {
+  const exercise={id:"skierg-intervals",name:"SkiErg Intervals",pattern:"conditioning",gear:"cardio",muscles:[]};
+  const set=app.workoutLogSet(exercise);
+  assert.equal(set.unit,"min");
+  assert.ok(set.amount>0);
+  assert.equal(set.cardioLog.distanceUnit,"mi");
+});
+
+test("scheduled plan completion records its plan day and scheduled date", () => {
+  const workout=app.createWorkoutRecord("Push day",[{amount:10,unit:"reps"}],"lb",{
+    planId:"plan-1",planDayId:"day-2",scheduledFor:"2026-11-30"
+  },"2026-11-30T18:00:00.000Z");
+  assert.equal(workout.planId,"plan-1");
+  assert.equal(workout.planDayId,"day-2");
+  assert.equal(workout.scheduledFor,"2026-11-30");
+  assert.equal(workout.date,"2026-11-30T18:00:00.000Z");
 });
 
 test("weight goals estimate a target weight and preserve the timeframe", () => {
@@ -75,4 +139,57 @@ test("generated plans retain the global goal and add cardio when it requests wei
   assert.equal(plan.includeCardio, true);
   assert.ok(plan.days[0].items.some(item => item.exercise.pattern === "conditioning"));
   assert.ok(plan.focus.includes("chest"));
+});
+
+test("shared plan export keeps workout details and leaves personal data out", () => {
+  const plan = {
+    id:"private-plan-id", goal:"Build cardio capacity", overallGoal:"Private global goal", target:"Improve endurance",
+    split:"Full body", focus:["chest"], variation:1, variationName:"Compound focus", includeCardio:true,
+    cardioDifficulty:"hard", calendarStart:"2026-11-28", createdAt:"private timestamp",
+    days:[{id:"private-day-id",name:"Ski intervals",weekday:"Tuesday",scheduledDate:"2026-12-01",items:[{
+      id:"private-item-id",role:"main",cardioStyle:"intervals",sets:5,reps:4,restSeconds:120,
+      exercise:{id:"skierg-intervals",name:"SkiErg Intervals",pattern:"conditioning",gear:"cardio",muscles:["lats"],primaryMuscles:["lats"],secondaryMuscles:[],description:"Hard ski-pull intervals.",specificEquipment:"SkiErg machine",instructions:["Drive down through the handles."]}
+    }]}]
+  };
+  const shared = app.sharedPlanDocument(plan);
+  assert.equal(shared.format,"rep-atlas-plan");
+  assert.equal(shared.version,1);
+  assert.equal(shared.plan.days[0].items[0].exercise.specificEquipment,"SkiErg machine");
+  assert.equal(shared.plan.days[0].items[0].cardioStyle,"intervals");
+  assert.equal(shared.plan.days[0].items[0].restSeconds,120);
+  const json=JSON.stringify(shared);
+  for(const privateValue of ["private-plan-id","private global goal","calendarStart","scheduledDate","createdAt","private-day-id","private-item-id"]){
+    assert.equal(json.includes(privateValue),false,`${privateValue} should not be shared`);
+  }
+});
+
+test("shared plan import creates a usable copy with fresh IDs and exercise instructions", () => {
+  const library=[];
+  app.setData({library,plans:[],history:[],goals:[]});
+  const shared={format:"rep-atlas-plan",version:1,plan:{
+    goal:"SkiErg intervals",target:"Improve endurance",split:"Full body",focus:["lats"],includeCardio:true,cardioDifficulty:"hard",
+    days:[{name:"Power day",weekday:"Thursday",scheduledDate:"2026-12-03",items:[{
+      role:"main",cardioStyle:"power",sets:6,reps:5,restSeconds:90,
+      exercise:{id:"shared-ski",name:"Custom SkiErg Power",pattern:"conditioning",gear:"cardio",muscles:["lats"],primaryMuscles:["lats"],secondaryMuscles:[],description:"Drive each pull with the whole body.",specificEquipment:"SkiErg with damper at 4",instructions:["Reach tall.","Drive down hard."]}
+    }]}]
+  }};
+  const plan=app.importSharedPlan(shared);
+  assert.equal(plan.goal,"SkiErg intervals");
+  assert.equal(plan.days[0].weekday,"Thursday");
+  assert.equal(plan.days[0].scheduledDate,null);
+  assert.equal(plan.days[0].items[0].cardioStyle,"power");
+  assert.notEqual(plan.id,"shared-plan-id");
+  assert.notEqual(plan.days[0].id,"shared-day-id");
+  assert.equal(plan.days[0].items[0].exercise.description,"Drive each pull with the whole body.");
+  assert.match(plan.days[0].items[0].exercise.specificEquipment,/damper at 4/);
+  assert.deepEqual(Array.from(plan.days[0].items[0].exercise.instructions),["Reach tall.","Drive down hard."]);
+  assert.equal(library.length,1);
+  assert.notEqual(library[0].id,"shared-ski");
+});
+
+test("shared plan import rejects unsupported files without changing the exercise library", () => {
+  const library=[{id:"existing",name:"Existing exercise"}];
+  app.setData({library,plans:[],history:[],goals:[]});
+  assert.throws(()=>app.importSharedPlan({format:"other",version:1,plan:{days:[]}}),/supported Rep Atlas plan/);
+  assert.equal(library.length,1);
 });
