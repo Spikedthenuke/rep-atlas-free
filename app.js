@@ -77,6 +77,7 @@ const planVariationNames = ["Balanced", "Compound focus", "Target muscle focus",
 let data;
 let tab = "plans";
 let openPlanId = null;
+let sharedImportDraft = null;
 let librarySearch = "";
 let logDraft = [];
 let workoutContext = null;
@@ -92,7 +93,7 @@ const label = value => muscleNames[value] || gearNames[value] || patternNames[va
 const humanList = values => values.length < 2 ? values[0] || "the body" : `${values.slice(0,-1).join(", ")} and ${values.at(-1)}`;
 const uid = () => crypto.randomUUID();
 const all = selector => [...document.querySelectorAll(selector)];
-const getPlan = id => data.plans.find(plan => plan.id === id);
+const getPlan = id => data.plans.find(plan => plan.id === id) || (sharedImportDraft?.id === id ? sharedImportDraft : null);
 const persist = () => localStorage.setItem(storeKey, JSON.stringify(data));
 const toast = message => { const node = document.createElement("div"); node.className = "toast"; node.textContent = message; document.body.append(node); setTimeout(() => node.remove(), 2800); };
 const saveAndRender = message => { persist(); render(); if (message) toast(message); };
@@ -565,8 +566,19 @@ async function start() {
   if(!data.profile||typeof data.profile!=="object"||Array.isArray(data.profile))data.profile={};
   persist();
   normalizePlans();
+  let sharedLinkError = false;
+  const sharedToken = new URLSearchParams(location.hash.slice(1)).get("shared-plan");
+  if (sharedToken) {
+    try {
+      stageSharedPlan(await decodeSharedPlanPayload(sharedToken));
+    } catch {
+      clearSharedPlanHash();
+      sharedLinkError = true;
+    }
+  }
   applyTheme();
   render();
+  if (sharedLinkError) toast("That shared plan link could not be opened.");
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
@@ -592,6 +604,7 @@ function renderPlans() {
     <section class="card hero"><span class="eyebrow">Start with your goal</span><h2>Build a plan that fits your week.</h2><p>Choose your focus, split, equipment, and schedule. Adjust every session after.</p><button class="button primary" data-action="new-plan">Build a plan <span aria-hidden="true">→</span></button></section>
     ${renderAvailabilityCalendar()}
     <div class="row plans-list-heading"><h2 class="section-title">Saved plans</h2><button class="button small soft" data-action="import-shared-plan">Import shared plan</button></div>
+    ${sharedImportDraft ? `<button class="card plan-card shared-plan-resume" data-open-plan="${escapeHTML(sharedImportDraft.id)}"><div class="row"><div><strong>Continue shared plan preview</strong><div class="subtle">${escapeHTML(sharedImportDraft.goal)} · not saved yet</div></div><span class="badge">Preview</span></div></button>` : ""}
     ${data.plans.length ? data.plans.map(plan => `<button class="card plan-card" data-open-plan="${escapeHTML(plan.id)}"><div class="row"><div><strong>${escapeHTML(plan.goal)}</strong><div class="subtle">${escapeHTML(plan.split)} · ${plan.days.length} sessions · ${plan.calendarStart ? "Follows calendar" : escapeHTML(scheduleLabel(plan.days)) + " weekly"}</div></div><span class="badge">${escapeHTML(plan.target)}</span></div></button>`).join("") : `<div class="card empty"><b>No plan saved yet</b>Your first plan will show up here.</div>`}
     <p class="safe-note">Your workout data stays in this browser on this phone. Use the arrow at the top to save a backup file.</p>`;
 }
@@ -1036,7 +1049,7 @@ function sharedPlanDocument(plan) {
   };
 }
 
-function importSharedPlan(documentData) {
+function importSharedPlan(documentData, {deferLibrary = false} = {}) {
   if (!documentData || documentData.format !== "rep-atlas-plan" || documentData.version !== 1 || !documentData.plan || typeof documentData.plan !== "object") {
     throw new Error("This file is not a supported Rep Atlas plan.");
   }
@@ -1115,9 +1128,8 @@ function importSharedPlan(documentData) {
       })
     };
   });
-  data.library.push(...newExercises);
   const focus = safeMuscles(source.focus);
-  return {
+  const plan = {
     id: uid(),
     goal: safeText(source.goal, 180, "Shared workout plan") || "Shared workout plan",
     overallGoal: "",
@@ -1132,6 +1144,107 @@ function importSharedPlan(documentData) {
     days,
     createdAt: new Date().toISOString()
   };
+  if (deferLibrary) Object.defineProperty(plan, "pendingSharedExercises", {value: newExercises, writable: true, configurable: true});
+  else data.library.push(...newExercises);
+  return plan;
+}
+
+function stageSharedPlan(documentData) {
+  sharedImportDraft = importSharedPlan(documentData, {deferLibrary:true});
+  tab = "plans";
+  openPlanId = sharedImportDraft.id;
+  return sharedImportDraft;
+}
+
+function saveSharedPlanDraft() {
+  if (!sharedImportDraft) return null;
+  const plan = sharedImportDraft;
+  const additions = plan.pendingSharedExercises || [];
+  data.library.push(...additions.filter(exercise => !data.library.some(saved => saved.id === exercise.id)));
+  delete plan.pendingSharedExercises;
+  plan.createdAt = new Date().toISOString();
+  data.plans.unshift(plan);
+  sharedImportDraft = null;
+  clearSharedPlanHash();
+  return plan;
+}
+
+function bytesToBase64Url(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x4000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x4000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(value) {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+async function transformSharedPayload(bytes, Transform) {
+  const reader = new Blob([bytes]).stream().pipeThrough(new Transform("gzip")).getReader();
+  const chunks = [];
+  let total = 0;
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > 2 * 1024 * 1024) {
+      await reader.cancel();
+      throw new Error("Shared plan is too large.");
+    }
+    chunks.push(value);
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.length; }
+  return result;
+}
+
+async function encodeSharedPlanPayload(documentData) {
+  const raw = new TextEncoder().encode(JSON.stringify(documentData));
+  if (raw.length > 2 * 1024 * 1024) throw new Error("Shared plan is too large.");
+  let encoding = "j";
+  let payload = raw;
+  if (typeof CompressionStream === "function") {
+    try {
+      const compressed = await transformSharedPayload(raw, CompressionStream);
+      if (compressed.length < raw.length) { encoding = "g"; payload = compressed; }
+    } catch { /* Use the uncompressed link when compression is unavailable. */ }
+  }
+  const token = `v1.${encoding}.${bytesToBase64Url(payload)}`;
+  if (token.length > 50000) throw new Error("This plan is too large for a share link.");
+  return token;
+}
+
+async function decodeSharedPlanPayload(token) {
+  if (typeof token !== "string" || token.length > 50000) throw new Error("Invalid shared plan link.");
+  const match = token.match(/^v1\.([jg])\.([A-Za-z0-9_-]+)$/);
+  if (!match) throw new Error("Invalid shared plan link.");
+  let bytes = base64UrlToBytes(match[2]);
+  if (match[1] === "g") {
+    if (typeof DecompressionStream !== "function") throw new Error("This browser cannot open this shared plan link.");
+    bytes = await transformSharedPayload(bytes, DecompressionStream);
+  }
+  if (bytes.length > 2 * 1024 * 1024) throw new Error("Shared plan is too large.");
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function sharedPlanUrl(plan) {
+  const token = await encodeSharedPlanPayload(sharedPlanDocument(plan));
+  const url = new URL("./", location.href);
+  url.search = "";
+  url.hash = `shared-plan=${token}`;
+  return url.href;
+}
+
+function clearSharedPlanHash() {
+  if (!location.hash.includes("shared-plan=")) return;
+  const url = new URL(location.href);
+  url.hash = "";
+  window.history.replaceState(null, "", url.href);
 }
 
 function planFileName(plan) {
@@ -1149,18 +1262,34 @@ function downloadPlanFile(plan) {
 }
 
 async function shareWorkoutPlan(plan) {
-  const documentData = sharedPlanDocument(plan);
-  const file = new File([JSON.stringify(documentData, null, 2)], planFileName(plan), {type: "application/json"});
-  if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({files: [file]})) {
+  let url;
+  try {
+    url = await sharedPlanUrl(plan);
+  } catch {
+    downloadPlanFile(plan);
+    toast("This plan is too large for a link. Its share file was downloaded instead.");
+    return;
+  }
+  if (typeof navigator.share === "function") {
     try {
-      await navigator.share({title: `Rep Atlas · ${plan.goal}`, text: "Import this workout plan into Rep Atlas.", files: [file]});
+      await navigator.share({title: `Rep Atlas · ${plan.goal}`, text: `Open this plan in Rep Atlas to review, edit, and save a copy:`, url});
       return;
     } catch (error) {
       if (error?.name === "AbortError") return;
     }
   }
-  downloadPlanFile(plan);
-  toast("Plan file downloaded. Send it so they can import it in Rep Atlas.");
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Plan link copied. Paste it into Messages to share.");
+  } catch {
+    const file = new File([JSON.stringify(sharedPlanDocument(plan), null, 2)], planFileName(plan), {type: "application/json"});
+    if (typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({files:[file]})) {
+      try { await navigator.share({title:`Rep Atlas · ${plan.goal}`, text:"Import this workout plan into Rep Atlas.", files:[file]}); return; }
+      catch (error) { if (error?.name === "AbortError") return; }
+    }
+    downloadPlanFile(plan);
+    toast("Could not copy the plan link. A share file was downloaded instead.");
+  }
 }
 
 function checkedOptions(options, selected, group) {
@@ -1266,6 +1395,7 @@ function previewPlan(plan, draft) {
 }
 
 function renderPlanDetail(plan) {
+  const sharedPreview = sharedImportDraft?.id === plan.id;
   const cardioNote = plan.includeCardio && plan.split !== "Cardio" ? " · cardio mixed into strength sessions" : "";
   const follows = Boolean(plan.calendarStart);
   const dates = follows ? nextCalendarSessions(plan) : plan.days.map(nextScheduleDate);
@@ -1277,16 +1407,16 @@ function renderPlanDetail(plan) {
   const globalGoalNote=plan.overallGoal&&plan.overallGoal!==plan.goal?`<p class="subtle">Global goal: ${escapeHTML(plan.overallGoal)}</p>`:"";
   app.innerHTML = `<button class="text-button" data-action="back-plans">‹ All plans</button>${heading(plan.goal, `${plan.target} · ${plan.split} · ${sessions}${follows ? " in rotation" : " per week"}${cardioNote}${styleNote}`)}
     ${globalGoalNote}
-    <section class="card plan-share-card"><div><strong>Share this plan</strong><p class="subtle">Send the workout plan and exercise details so someone else can import a copy. Your profile, logs, other plans, and availability calendar are not included.</p></div><button type="button" class="button soft" data-action="share-plan" data-plan-id="${escapeHTML(plan.id)}">Share plan</button></section>
+    ${sharedPreview ? `<section class="card plan-share-card shared-plan-preview-note"><div><strong>Shared plan preview</strong><p class="subtle">Review the sessions below, adjust exercises, sets, reps, schedule, or cardio effort, then save your own copy. Your changes stay here until you save.</p></div><span class="badge">Preview</span></section>` : `<section class="card plan-share-card"><div><strong>Share this plan</strong><p class="subtle">Send a link that opens this plan in Rep Atlas. Your profile, logs, other plans, and availability calendar are not included.</p></div><button type="button" class="button soft" data-action="share-plan" data-plan-id="${escapeHTML(plan.id)}">Share plan</button></section>`}
     ${plan.progressionGuidance?`<div class="card"><span class="eyebrow">How to progress</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(plan.progressionGuidance)}</p></div>`:""}
     <div class="card"><div class="row"><div><span class="eyebrow">${follows ? "Follows your calendar" : "Repeats every week"}</span><p class="subtle" style="margin:6px 0 0">${escapeHTML(schedule)}</p></div><button class="button small soft" data-action="edit-schedule">Edit days</button></div></div>
     ${hasCardio?`<div class="card cardio-intensity-setting"><div><span class="eyebrow">Cardio effort</span><p class="subtle" style="margin:5px 0 0">Adjusts interval pace, work time, recovery, and machine settings for cardio sessions in this plan.</p></div><select aria-label="Cardio difficulty" data-plan-cardio-difficulty="${escapeHTML(plan.id)}">${["easy","moderate","hard","very-hard"].map(value=>`<option value="${value}" ${plan.cardioDifficulty===value?"selected":""}>${escapeHTML(cardioDifficultyName(value))}</option>`).join("")}</select></div>`:""}
     <div class="card"><span class="eyebrow">Recovery option</span><h2 class="section-title" style="margin:6px 0">Missed a workout?</h2><p class="subtle">Choose the session you missed and how many sessions you can still fit in. The new schedule skips that session and keeps your original plan.</p><button class="button soft" data-action="missed">Adjust this week</button></div>
-    ${plan.days.map((day, index)=>`<section class="card"><div class="row"><div><span class="badge">${escapeHTML(dates[index] ? displayDate(dates[index]) : follows ? "Unscheduled" : day.weekday || "Unscheduled")}</span><p class="eyebrow" style="margin:8px 0 0">${escapeHTML(day.name)}</p><p class="subtle">${day.items.length} exercises</p></div><button class="button small primary" data-log-day="${escapeHTML(day.id)}" data-plan-id="${escapeHTML(plan.id)}" data-scheduled-for="${escapeHTML(dates[index]||"")}">Log session</button></div>
+    ${plan.days.map((day, index)=>`<section class="card"><div class="row"><div><span class="badge">${escapeHTML(dates[index] ? displayDate(dates[index]) : follows ? "Unscheduled" : day.weekday || "Unscheduled")}</span><p class="eyebrow" style="margin:8px 0 0">${escapeHTML(day.name)}</p><p class="subtle">${day.items.length} exercises</p></div>${sharedPreview ? `<span class="subtle">Save this copy to log sessions</span>` : `<button class="button small primary" data-log-day="${escapeHTML(day.id)}" data-plan-id="${escapeHTML(plan.id)}" data-scheduled-for="${escapeHTML(dates[index]||"")}">Log session</button>`}</div>
       ${muscleMap(day.items.map(item=>item.exercise),day)}
        ${day.items.map(item=>`<div class="day-exercise"><div class="row"><div class="day-exercise-copy"><button type="button" class="exercise-title-button" data-view-exercise="${escapeHTML(item.exercise.id)}" aria-label="View ${escapeHTML(item.exercise.name)} profile">${escapeHTML(item.exercise.name)}</button><div class="exercise-meta">${escapeHTML(planItemSummary(item))}</div><div class="subtle day-exercise-last">${escapeHTML(lastExerciseSummary(item.exercise.id))}</div></div><button class="text-button" data-swap="${escapeHTML(item.id)}" data-day="${escapeHTML(day.id)}">Swap</button></div>${item.exercise.pattern==="conditioning"?cardioPrescriptionMarkup(item.exercise,item.reps,true,plan.cardioDifficulty):""}<div class="row plan-set-controls" style="justify-content:flex-start;margin-top:8px"><span class="subtle">Sets</span>${stepper(item.sets,`sets:${day.id}:${item.id}`)}<span class="subtle">${item.exercise.pattern === "conditioning" ? "Minutes" : /plank|hold|wall sit/i.test(item.exercise.name) ? "Seconds" : "Reps"}</span>${stepper(item.reps,`reps:${day.id}:${item.id}`)}</div></div>`).join("")}
       <button class="text-button" data-add-exercise="${escapeHTML(day.id)}">＋ Add exercise</button></section>`).join("")}
-    <button class="button danger full" data-action="delete-plan">Delete this plan</button>`;
+    ${sharedPreview ? `<button class="button primary full" data-action="save-shared-plan-draft">Save this copy</button>` : `<button class="button danger full" data-action="delete-plan">Delete this plan</button>`}`;
 }
 
 function stepper(value, key) { return `<span class="stepper"><button type="button" data-adjust="${escapeHTML(key)}" data-delta="-1" aria-label="Decrease">−</button><output>${value}</output><button type="button" data-adjust="${escapeHTML(key)}" data-delta="1" aria-label="Increase">+</button></span>`; }
@@ -1414,9 +1544,12 @@ function openExerciseProfile(exercise,context=null) {
   const selected=data.library.find(item=>item.id===exercise.id)||exercise;
   const details=withExerciseDetails(selected);
   const picker=Boolean(context?.source==="picker");
+  const sharedPreviewExercise=sharedImportDraft?.days.some(day=>day.items.some(item=>item.exercise.id===selected.id));
   const actions=picker
     ? `<button class="button soft" type="button" data-back-exercise-picker>Back to results</button><button class="button primary" type="button" data-use-exercise="${escapeHTML(selected.id)}">${context.swapId?"Replace exercise":"Add to workout"}</button>`
-    : `<button class="button soft" type="button" data-close>Close</button><button class="button primary" type="button" data-edit-exercise="${escapeHTML(selected.id)}">Edit exercise</button>`;
+    : sharedPreviewExercise
+      ? `<button class="button primary" type="button" data-close>Back to plan preview</button>`
+      : `<button class="button soft" type="button" data-close>Close</button><button class="button primary" type="button" data-edit-exercise="${escapeHTML(selected.id)}">Edit exercise</button>`;
   showModal(selected.name, `<div class="exercise-profile">
     <p class="exercise-description">${escapeHTML(details.description)}</p>
     <section class="exercise-profile-card"><span class="eyebrow">Quick info</span><p class="exercise-meta">${escapeHTML(exerciseSummary(selected))}</p></section>
@@ -1809,7 +1942,7 @@ document.addEventListener("click", event => {
   const button = event.target.closest("button,[data-open-plan]");
   if (!button) { if (event.target === modal) closeModal(); return; }
   if(button.dataset.viewExercise){
-    const exercise=data.library.find(item=>item.id===button.dataset.viewExercise);
+    const exercise=data.library.find(item=>item.id===button.dataset.viewExercise)||getPlan(openPlanId)?.days.flatMap(day=>day.items.map(item=>item.exercise)).find(item=>item.id===button.dataset.viewExercise);
     const context=modal.dataset.pickerDay?{source:"picker",dayId:modal.dataset.pickerDay,swapId:modal.dataset.pickerSwap||null,query:modal.dataset.pickerQuery||""}:null;
     openExerciseProfile(exercise,context);
     return;
@@ -1848,6 +1981,10 @@ document.addEventListener("click", event => {
   if (button.dataset.action === "share-plan") {
     const plan = getPlan(button.dataset.planId);
     if (plan) void shareWorkoutPlan(plan);
+    return;
+  }
+  if (button.dataset.action === "save-shared-plan-draft") {
+    if (saveSharedPlanDraft()) saveAndRender("Your copy of the shared plan is saved.");
     return;
   }
   if(button.dataset.logAddExercise){
@@ -2104,11 +2241,10 @@ document.querySelector("#plan-file").addEventListener("change",async event=>{
   const file=event.target.files[0];if(!file)return;
   try{
     if(file.size>2*1024*1024)throw new Error("Plan file is too large.");
-    const plan=importSharedPlan(JSON.parse(await file.text()));
-    data.plans.unshift(plan);
+    const plan=stageSharedPlan(JSON.parse(await file.text()));
     openPlanId=plan.id;
     tab="plans";
-    persist();render();toast("Shared plan imported.");
+    render();toast("Review the plan and save a copy when you are ready.");
   }catch{toast("That file is not a supported Rep Atlas plan.");}
   event.target.value="";
 });

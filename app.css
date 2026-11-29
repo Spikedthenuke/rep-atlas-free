@@ -968,6 +968,9 @@ main {
 .plan-share-card > div { min-width: 0 }
 .plan-share-card p { margin: 6px 0 0 }
 .plan-share-card .button { flex: 0 0 auto; white-space: nowrap }
+.shared-plan-preview-note { border-color: color-mix(in srgb, var(--red) 34%, var(--line)) }
+.shared-plan-preview-note .badge { flex: 0 0 auto }
+.shared-plan-resume { width: 100%; color: var(--ink); text-align: left; cursor: pointer }
 
 @media (max-width: 639px) {
   .cardio-intensity-setting { grid-template-columns: minmax(0,1fr) }
