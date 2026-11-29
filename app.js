@@ -84,6 +84,8 @@ let workoutContext = null;
 let workoutWeightUnit = "lb";
 let workoutExerciseSearch = "";
 let logSelectedExerciseId = "";
+let appReady = false;
+let queuedAppLaunchUrl = null;
 let progressExerciseId = "";
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 const exerciseSearchTextCache = new WeakMap();
@@ -567,18 +569,26 @@ async function start() {
   persist();
   normalizePlans();
   let sharedLinkError = false;
-  const sharedToken = new URLSearchParams(location.hash.slice(1)).get("shared-plan");
+  const sharedUrl = queuedAppLaunchUrl || location.href;
+  queuedAppLaunchUrl = null;
+  const sharedToken = sharedPlanTokenFromUrl(sharedUrl);
   if (sharedToken) {
     try {
       stageSharedPlan(await decodeSharedPlanPayload(sharedToken));
     } catch {
-      clearSharedPlanHash();
+      if (sharedUrl === location.href) clearSharedPlanHash();
       sharedLinkError = true;
     }
   }
   applyTheme();
   render();
+  appReady = true;
   if (sharedLinkError) toast("That shared plan link could not be opened.");
+  if (queuedAppLaunchUrl) {
+    const launchUrl = queuedAppLaunchUrl;
+    queuedAppLaunchUrl = null;
+    void openSharedPlanLink(launchUrl);
+  }
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 
@@ -1238,6 +1248,45 @@ async function sharedPlanUrl(plan) {
   url.search = "";
   url.hash = `shared-plan=${token}`;
   return url.href;
+}
+
+function sharedPlanTokenFromUrl(value) {
+  try {
+    const target = new URL(value, location.href);
+    const appRoot = new URL("./", location.href);
+    if (target.origin !== location.origin || target.pathname !== appRoot.pathname) return null;
+    return new URLSearchParams(target.hash.slice(1)).get("shared-plan");
+  } catch {
+    return null;
+  }
+}
+
+async function openSharedPlanLink(value) {
+  const token = sharedPlanTokenFromUrl(value);
+  if (!token) return false;
+  try {
+    const draft = stageSharedPlan(await decodeSharedPlanPayload(token));
+    openPlanId = draft.id;
+    tab = "plans";
+    applyTheme();
+    render();
+    toast("Review the plan and save a copy when you are ready.");
+    return true;
+  } catch {
+    toast("That shared plan link could not be opened.");
+    return false;
+  }
+}
+
+function receiveAppLaunch(params) {
+  const targetUrl = params?.targetURL?.href;
+  if (!targetUrl) return;
+  if (!appReady) queuedAppLaunchUrl = targetUrl;
+  else void openSharedPlanLink(targetUrl);
+}
+
+function openSharedPlanImport() {
+  showModal("Import a shared plan", `<form id="shared-plan-link-form"><p class="subtle">Paste a Rep Atlas shared link to preview and save a copy.</p><div class="field"><label for="shared-plan-url">Shared plan link</label><input id="shared-plan-url" name="sharedPlanUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://…/#shared-plan=…" required></div><p class="subtle">If Messages opened the link in Safari instead of your Home Screen app, copy the link, open Rep Atlas from your Home Screen, and paste it here. It will then save with the app's data on this phone.</p><div class="modal-actions"><button class="button soft" type="button" data-action="import-shared-plan-file">Choose plan file</button><button class="button primary" type="submit">Open plan link</button></div></form>`);
 }
 
 function clearSharedPlanHash() {
@@ -1977,7 +2026,8 @@ document.addEventListener("click", event => {
     return;
   }
   if(button.dataset.viewWorkoutDay){openWorkoutDay(button.dataset.viewWorkoutDay);return;}
-  if (button.dataset.action === "import-shared-plan") { document.querySelector("#plan-file").click(); return; }
+  if (button.dataset.action === "import-shared-plan") { openSharedPlanImport(); return; }
+  if (button.dataset.action === "import-shared-plan-file") { closeModal(); document.querySelector("#plan-file").click(); return; }
   if (button.dataset.action === "share-plan") {
     const plan = getPlan(button.dataset.planId);
     if (plan) void shareWorkoutPlan(plan);
@@ -2114,6 +2164,13 @@ document.addEventListener("change",event=>{
 
 document.addEventListener("submit", event => {
   event.preventDefault();const form=event.target;const values=new FormData(form);
+  if (form.id === "shared-plan-link-form") {
+    const sharedUrl = String(values.get("sharedPlanUrl") || "").trim();
+    const token = sharedPlanTokenFromUrl(sharedUrl);
+    if (!token) { toast("Paste a valid Rep Atlas shared plan link."); return; }
+    void openSharedPlanLink(sharedUrl).then(opened => { if (opened) closeModal(); });
+    return;
+  }
   if (form.id === "availability-form") {
     const type = values.get("type");
     const start = values.get("start");
@@ -2248,6 +2305,9 @@ document.querySelector("#plan-file").addEventListener("change",async event=>{
   }catch{toast("That file is not a supported Rep Atlas plan.");}
   event.target.value="";
 });
+if (window.launchQueue && typeof window.launchQueue.setConsumer === "function") {
+  window.launchQueue.setConsumer(receiveAppLaunch);
+}
 start().catch(()=>{app.innerHTML=`<div class="card empty"><b>Could not load Rep Atlas</b>Please reopen this page while connected to the internet once.</div>`;});
 
 

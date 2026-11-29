@@ -2,9 +2,11 @@
   "name": "Rep Atlas Workout Planner",
   "short_name": "Rep Atlas",
   "description": "Private workout plans, cardio, exercise log, and goals.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "launch_handler": { "client_mode": "focus-existing" },
   "background_color": "#f7f5f3",
   "theme_color": "#f7f5f3",
   "icons": [
