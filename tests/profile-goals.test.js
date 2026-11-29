@@ -15,6 +15,7 @@ globalThis.__repAtlasTest = {
   genderCategory, renderAvailabilityCalendar, workoutsForDate, workoutExerciseResultsMarkup,
   removeWorkoutRecord, workoutLogSet, createWorkoutRecord, sharedPlanDocument, importSharedPlan,
   encodeSharedPlanPayload, decodeSharedPlanPayload, sharedPlanUrl, sharedPlanTokenFromUrl, stageSharedPlan, saveSharedPlanDraft,
+  isIOSBrowser, isStandaloneAppContext,
   getSharedDraft() { return sharedImportDraft; },
   getData() { return data; },
   setData(value) { data = value; sharedImportDraft = null; },
@@ -27,7 +28,8 @@ const context = {
   crypto: {randomUUID},
   TextEncoder, TextDecoder, Blob, CompressionStream, DecompressionStream, btoa, atob, URL, URLSearchParams,
   location: {hash:"",href:"https://example.test/rep-atlas-free/",origin:"https://example.test"},
-  window: {history: {replaceState() {}}},
+  navigator: {userAgent:"",platform:"",maxTouchPoints:0,standalone:false},
+  window: {matchMedia:()=>({matches:false}),history: {replaceState() {}}},
   document: {
     querySelector() { return inertElement; },
     querySelectorAll() { return []; },
@@ -221,6 +223,18 @@ test("shared plan links are accepted only inside this app's origin and scope", (
   assert.equal(app.sharedPlanTokenFromUrl(`https://example.test/rep-atlas-free/#shared-plan=${token}`),token);
   assert.equal(app.sharedPlanTokenFromUrl(`https://example.test/other/#shared-plan=${token}`),null);
   assert.equal(app.sharedPlanTokenFromUrl(`https://elsewhere.test/rep-atlas-free/#shared-plan=${token}`),null);
+});
+
+test("browser prompts distinguish iPhone Safari from an installed Home Screen app", () => {
+  context.navigator.userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)";
+  assert.equal(app.isIOSBrowser(),true);
+  assert.equal(app.isStandaloneAppContext(),false);
+  context.navigator.userAgent="Mozilla/5.0 (Linux; Android 16)";
+  context.window.matchMedia=()=>({matches:true});
+  assert.equal(app.isIOSBrowser(),false);
+  assert.equal(app.isStandaloneAppContext(),true);
+  context.window.matchMedia=()=>({matches:false});
+  context.navigator.userAgent="";
 });
 
 test("shared link opens as an editable draft and only adds it when saved", () => {
