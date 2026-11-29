@@ -14,7 +14,7 @@ globalThis.__repAtlasTest = {
   targetFor, goalRequestsCardio, focusFor, weightGoalSummary, makePlan, renderProfile,
   genderCategory, renderAvailabilityCalendar, workoutsForDate, workoutExerciseResultsMarkup,
   removeWorkoutRecord, workoutLogSet, createWorkoutRecord, sharedPlanDocument, importSharedPlan,
-  encodeSharedPlanPayload, decodeSharedPlanPayload, sharedPlanUrl, stageSharedPlan, saveSharedPlanDraft,
+  encodeSharedPlanPayload, decodeSharedPlanPayload, sharedPlanUrl, sharedPlanTokenFromUrl, stageSharedPlan, saveSharedPlanDraft,
   getSharedDraft() { return sharedImportDraft; },
   getData() { return data; },
   setData(value) { data = value; sharedImportDraft = null; },
@@ -25,8 +25,8 @@ globalThis.__repAtlasTest = {
 const inertElement = {addEventListener() {}, dataset: {}};
 const context = {
   crypto: {randomUUID},
-  TextEncoder, TextDecoder, Blob, CompressionStream, DecompressionStream, btoa, atob, URL,
-  location: {hash:"",href:"https://example.test/rep-atlas-free/"},
+  TextEncoder, TextDecoder, Blob, CompressionStream, DecompressionStream, btoa, atob, URL, URLSearchParams,
+  location: {hash:"",href:"https://example.test/rep-atlas-free/",origin:"https://example.test"},
   window: {history: {replaceState() {}}},
   document: {
     querySelector() { return inertElement; },
@@ -214,6 +214,13 @@ test("shared plan link payload round-trips through compact encoding", async () =
   assert.equal(restored.format,documentData.format);
   assert.equal(restored.version,documentData.version);
   assert.equal(restored.plan.days[0].items[0].exercise.name,"SkiErg");
+});
+
+test("shared plan links are accepted only inside this app's origin and scope", () => {
+  const token="v1.j.abc";
+  assert.equal(app.sharedPlanTokenFromUrl(`https://example.test/rep-atlas-free/#shared-plan=${token}`),token);
+  assert.equal(app.sharedPlanTokenFromUrl(`https://example.test/other/#shared-plan=${token}`),null);
+  assert.equal(app.sharedPlanTokenFromUrl(`https://elsewhere.test/rep-atlas-free/#shared-plan=${token}`),null);
 });
 
 test("shared link opens as an editable draft and only adds it when saved", () => {
