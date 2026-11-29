@@ -86,6 +86,7 @@ let workoutExerciseSearch = "";
 let logSelectedExerciseId = "";
 let appReady = false;
 let queuedAppLaunchUrl = null;
+let pendingSharedPlanHandoffUrl = "";
 let progressExerciseId = "";
 let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 const exerciseSearchTextCache = new WeakMap();
@@ -569,12 +570,14 @@ async function start() {
   persist();
   normalizePlans();
   let sharedLinkError = false;
+  let openedSharedLink = false;
   const sharedUrl = queuedAppLaunchUrl || location.href;
   queuedAppLaunchUrl = null;
   const sharedToken = sharedPlanTokenFromUrl(sharedUrl);
   if (sharedToken) {
     try {
       stageSharedPlan(await decodeSharedPlanPayload(sharedToken));
+      openedSharedLink = true;
     } catch {
       if (sharedUrl === location.href) clearSharedPlanHash();
       sharedLinkError = true;
@@ -584,6 +587,13 @@ async function start() {
   render();
   appReady = true;
   if (sharedLinkError) toast("That shared plan link could not be opened.");
+  const handoffAttempt = new URL(location.href).searchParams.get("rep-atlas-handoff") === "1";
+  if (handoffAttempt) {
+    const cleanUrl = new URL(location.href);
+    cleanUrl.searchParams.delete("rep-atlas-handoff");
+    window.history.replaceState(null, "", cleanUrl.href);
+  }
+  if (openedSharedLink && !isStandaloneAppContext() && !handoffAttempt) showSharedPlanHandoff(sharedUrl);
   if (queuedAppLaunchUrl) {
     const launchUrl = queuedAppLaunchUrl;
     queuedAppLaunchUrl = null;
@@ -1283,6 +1293,61 @@ function receiveAppLaunch(params) {
   if (!targetUrl) return;
   if (!appReady) queuedAppLaunchUrl = targetUrl;
   else void openSharedPlanLink(targetUrl);
+}
+
+function isIOSBrowser() {
+  if (typeof navigator === "undefined") return false;
+  return /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && Number(navigator.maxTouchPoints) > 1);
+}
+
+function isStandaloneAppContext() {
+  const nativeStandalone = typeof navigator !== "undefined" && navigator.standalone === true;
+  const displayModeStandalone = typeof window !== "undefined" && typeof window.matchMedia === "function" &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  return Boolean(nativeStandalone || displayModeStandalone);
+}
+
+function showSharedPlanHandoff(url) {
+  pendingSharedPlanHandoffUrl = url;
+  const isIOS = isIOSBrowser();
+  const message = isIOS
+    ? "On iPhone, Safari cannot switch directly into an installed Home Screen web app. This button copies the plan link so you can open Rep Atlas from your Home Screen and paste it using Plans → Import shared plan."
+    : "Try opening this plan in the installed Rep Atlas app. If the phone keeps it in the browser, the preview will still work here; app link opening may need to be enabled in your phone settings.";
+  showModal("Open in Rep Atlas", `<p>${escapeHTML(message)}</p><div class="modal-actions"><button class="button soft" type="button" data-close>Continue in browser</button><button class="button primary" type="button" data-action="open-shared-plan-in-app">Open in app</button></div>`);
+}
+
+async function handoffSharedPlanToApp() {
+  const url = pendingSharedPlanHandoffUrl;
+  if (!url) return;
+  if (isIOSBrowser()) {
+    try {
+      if (typeof navigator.clipboard?.writeText !== "function") throw new Error("Clipboard access is unavailable.");
+      await navigator.clipboard.writeText(url);
+      showModal("Open Rep Atlas from Home Screen", `<p>The plan link is copied. Open Rep Atlas from your Home Screen, choose <strong>Plans → Import shared plan</strong>, then paste the link to save it in the app.</p><button class="button primary full" type="button" data-close>Got it</button>`);
+    } catch {
+      showModal("Copy the plan link", `<p>Open Rep Atlas from your Home Screen, then use <strong>Plans → Import shared plan</strong>. Select the link below and copy it if automatic copying is unavailable.</p><div class="field"><label for="shared-plan-handoff-link">Shared plan link</label><input id="shared-plan-handoff-link" type="url" readonly value="${escapeHTML(url)}"></div><div class="modal-actions"><button class="button soft" type="button" data-action="select-shared-plan-handoff-link">Select link</button><button class="button primary" type="button" data-close>Done</button></div>`);
+    }
+    return;
+  }
+
+  const target = new URL(url, location.href);
+  target.searchParams.set("rep-atlas-handoff", "1");
+  closeModal();
+  const link = document.createElement("a");
+  link.href = target.href;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.click();
+  toast("If the installed app did not open, continue with the preview in this browser.");
+}
+
+function selectSharedPlanHandoffLink() {
+  const input = document.querySelector("#shared-plan-handoff-link");
+  if (!input) return;
+  input.focus();
+  input.select();
+  toast("Copy the selected link, then paste it into Rep Atlas on your Home Screen.");
 }
 
 function openSharedPlanImport() {
@@ -2026,6 +2091,8 @@ document.addEventListener("click", event => {
     return;
   }
   if(button.dataset.viewWorkoutDay){openWorkoutDay(button.dataset.viewWorkoutDay);return;}
+  if (button.dataset.action === "open-shared-plan-in-app") { void handoffSharedPlanToApp(); return; }
+  if (button.dataset.action === "select-shared-plan-handoff-link") { selectSharedPlanHandoffLink(); return; }
   if (button.dataset.action === "import-shared-plan") { openSharedPlanImport(); return; }
   if (button.dataset.action === "import-shared-plan-file") { closeModal(); document.querySelector("#plan-file").click(); return; }
   if (button.dataset.action === "share-plan") {
