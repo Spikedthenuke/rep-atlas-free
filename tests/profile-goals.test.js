@@ -14,7 +14,10 @@ globalThis.__repAtlasTest = {
   targetFor, goalRequestsCardio, focusFor, weightGoalSummary, makePlan, renderProfile,
   genderCategory, renderAvailabilityCalendar, workoutsForDate, workoutExerciseResultsMarkup,
   removeWorkoutRecord, workoutLogSet, createWorkoutRecord, sharedPlanDocument, importSharedPlan,
-  setData(value) { data = value; },
+  encodeSharedPlanPayload, decodeSharedPlanPayload, sharedPlanUrl, stageSharedPlan, saveSharedPlanDraft,
+  getSharedDraft() { return sharedImportDraft; },
+  getData() { return data; },
+  setData(value) { data = value; sharedImportDraft = null; },
   getProfileMarkup() { return document.querySelector("#profile-form").innerHTML; }
 };
 `;
@@ -22,6 +25,9 @@ globalThis.__repAtlasTest = {
 const inertElement = {addEventListener() {}, dataset: {}};
 const context = {
   crypto: {randomUUID},
+  TextEncoder, TextDecoder, Blob, CompressionStream, DecompressionStream, btoa, atob, URL,
+  location: {hash:"",href:"https://example.test/rep-atlas-free/"},
+  window: {history: {replaceState() {}}},
   document: {
     querySelector() { return inertElement; },
     querySelectorAll() { return []; },
@@ -192,4 +198,39 @@ test("shared plan import rejects unsupported files without changing the exercise
   app.setData({library,plans:[],history:[],goals:[]});
   assert.throws(()=>app.importSharedPlan({format:"other",version:1,plan:{days:[]}}),/supported Rep Atlas plan/);
   assert.equal(library.length,1);
+});
+
+test("shared plan link payload round-trips through compact encoding", async () => {
+  const documentData={format:"rep-atlas-plan",version:1,plan:{goal:"Hard SkiErg intervals",days:[{items:[{exercise:{name:"SkiErg"}}]}]}};
+  const plan={goal:"Hard SkiErg intervals",target:"Improve endurance",split:"Cardio",days:[{name:"Intervals",weekday:"Tuesday",items:[{exercise:{id:"ski",name:"SkiErg",pattern:"conditioning",gear:"cardio",muscles:[]}}]}]};
+  const url=await app.sharedPlanUrl(plan);
+  const parsedUrl=new URL(url);
+  const token=new URLSearchParams(parsedUrl.hash.slice(1)).get("shared-plan");
+  const restored=await app.decodeSharedPlanPayload(token);
+  assert.equal(parsedUrl.origin,"https://example.test");
+  assert.equal(parsedUrl.pathname,"/rep-atlas-free/");
+  assert.equal(restored.plan.goal,plan.goal);
+  assert.match(token,/^v1\.[jg]\./);
+  assert.equal(restored.format,documentData.format);
+  assert.equal(restored.version,documentData.version);
+  assert.equal(restored.plan.days[0].items[0].exercise.name,"SkiErg");
+});
+
+test("shared link opens as an editable draft and only adds it when saved", () => {
+  const library=[];
+  app.setData({library,plans:[],history:[],goals:[]});
+  const shared={format:"rep-atlas-plan",version:1,plan:{goal:"Shared upper day",target:"Build muscle",split:"Full body",days:[{name:"Upper",weekday:"Tuesday",items:[{
+    sets:3,reps:8,exercise:{id:"shared-press",name:"Shared press",pattern:"push",gear:"dumbbells",muscles:["chest"],primaryMuscles:["chest"],secondaryMuscles:[],instructions:["Press with control."]}
+  }]}]}};
+  const draft=app.stageSharedPlan(shared);
+  draft.days[0].items[0].sets=5;
+  assert.equal(app.getSharedDraft(),draft);
+  assert.equal(library.length,0);
+  assert.equal(app.getData().plans.length,0);
+  const saved=app.saveSharedPlanDraft();
+  assert.equal(saved.days[0].items[0].sets,5);
+  assert.equal(library.length,1);
+  assert.equal(app.getData().plans.length,1);
+  assert.equal(library[0].name,"Shared press");
+  assert.equal(app.getSharedDraft(),null);
 });
